@@ -6,7 +6,6 @@ final class CompanionPanelContent: NSView {
     private static let toolbarHeight: CGFloat = 36
 
     private let rail = DragRail()
-    private let separator = NSView()
     private let actionDivider = NSView()
     private let controls = NSStackView()
     private let windowControls = NSStackView()
@@ -31,8 +30,8 @@ final class CompanionPanelContent: NSView {
     private var sideConstraints: [NSLayoutConstraint] = []
     private var topConstraints: [NSLayoutConstraint] = []
     private var controlsPlacement: PanelControlsPlacement?
-    private var composerBackgroundColor: NSColor?
-    private var composerForegroundColor: NSColor?
+    private var pageBackgroundColor: NSColor?
+    private var pageForegroundColor: NSColor?
     private var expanded = false
     private var closeShortcut: String?
     private var expandShortcut: String?
@@ -47,7 +46,8 @@ final class CompanionPanelContent: NSView {
         openInBrowserTarget: AnyObject? = nil, openInBrowserAction: Selector? = nil,
         panelActionTarget: AnyObject, copyConversationLinkAction: Selector, switchModeAction: Selector,
         moreMenu: NSMenu? = nil,
-        controlsPlacement: PanelControlsPlacement = .side
+        controlsPlacement: PanelControlsPlacement = .side,
+        onWindowDrag: ((NSEvent) -> Void)? = nil
     ) {
         closeButton = Self.makeButton(target: closeTarget, action: closeAction)
         expandButton = Self.makeButton(target: expandTarget, action: expandAction)
@@ -71,13 +71,13 @@ final class CompanionPanelContent: NSView {
         moreButton = Self.makeButton(target: nil, action: nil)
         self.moreMenu = moreMenu
         super.init(frame: .zero)
+        rail.onWindowDrag = onWindowDrag
 
         wantsLayer = true
         layer?.cornerRadius = 14
         layer?.masksToBounds = true
         layer?.borderWidth = 1
         rail.wantsLayer = true
-        separator.wantsLayer = true
         actionDivider.wantsLayer = true
 
         newChatButton.isHidden = newChatAction == nil
@@ -104,10 +104,8 @@ final class CompanionPanelContent: NSView {
         controls.translatesAutoresizingMaskIntoConstraints = false
         trailingControls.translatesAutoresizingMaskIntoConstraints = false
         rail.translatesAutoresizingMaskIntoConstraints = false
-        separator.translatesAutoresizingMaskIntoConstraints = false
         rail.addSubview(controls)
         rail.addSubview(trailingControls)
-        rail.addSubview(separator)
 
         content.orientation = .vertical
         content.alignment = .leading
@@ -133,10 +131,6 @@ final class CompanionPanelContent: NSView {
             controls.topAnchor.constraint(equalTo: rail.topAnchor, constant: 8),
             trailingControls.centerXAnchor.constraint(equalTo: rail.centerXAnchor),
             trailingControls.bottomAnchor.constraint(equalTo: rail.bottomAnchor, constant: -8),
-            separator.trailingAnchor.constraint(equalTo: rail.trailingAnchor),
-            separator.topAnchor.constraint(equalTo: rail.topAnchor),
-            separator.bottomAnchor.constraint(equalTo: rail.bottomAnchor),
-            separator.widthAnchor.constraint(equalToConstant: 1),
             actionDivider.widthAnchor.constraint(equalToConstant: 14),
             actionDivider.heightAnchor.constraint(equalToConstant: 1),
             content.leadingAnchor.constraint(equalTo: rail.trailingAnchor),
@@ -149,10 +143,6 @@ final class CompanionPanelContent: NSView {
             controls.centerYAnchor.constraint(equalTo: rail.centerYAnchor),
             trailingControls.trailingAnchor.constraint(equalTo: rail.trailingAnchor, constant: -8),
             trailingControls.centerYAnchor.constraint(equalTo: controls.centerYAnchor),
-            separator.leadingAnchor.constraint(equalTo: rail.leadingAnchor),
-            separator.trailingAnchor.constraint(equalTo: rail.trailingAnchor),
-            separator.bottomAnchor.constraint(equalTo: rail.bottomAnchor),
-            separator.heightAnchor.constraint(equalToConstant: 1),
             actionDivider.widthAnchor.constraint(equalToConstant: 1),
             actionDivider.heightAnchor.constraint(equalToConstant: 14),
             content.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -261,9 +251,9 @@ final class CompanionPanelContent: NSView {
         moreMenu.popUp(positioning: nil, at: origin, in: sender)
     }
 
-    func setComposerAppearance(backgroundColor: NSColor?, foregroundColor: NSColor?) {
-        composerBackgroundColor = backgroundColor
-        composerForegroundColor = foregroundColor
+    func setPageColors(backgroundColor: NSColor?, foregroundColor: NSColor?) {
+        pageBackgroundColor = backgroundColor
+        pageForegroundColor = foregroundColor
         updateColors()
     }
 
@@ -274,17 +264,14 @@ final class CompanionPanelContent: NSView {
 
     private func updateColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            let surface = NSColor.windowBackgroundColor
-            let railSurface = composerBackgroundColor ?? .textBackgroundColor
-            let railForeground = composerForegroundColor ?? .labelColor
+            let surface = pageBackgroundColor ?? .textBackgroundColor
+            let railForeground = pageForegroundColor ?? .labelColor
             layer?.backgroundColor = surface.cgColor
             layer?.borderColor = NSColor.separatorColor.cgColor
-            rail.layer?.backgroundColor = railSurface.cgColor
-            separator.layer?.backgroundColor = railForeground.withAlphaComponent(0.13).cgColor
             actionDivider.layer?.backgroundColor = railForeground.withAlphaComponent(0.20).cgColor
             for button in [closeButton, expandButton, newChatButton, openInChatGPTButton,
                            copyConversationLinkButton, switchModeButton, moreButton] {
-                button.contentTintColor = composerForegroundColor ?? .secondaryLabelColor
+                button.contentTintColor = pageForegroundColor ?? .secondaryLabelColor
                 button.hoverColor = railForeground.withAlphaComponent(0.10).cgColor
             }
         }
@@ -363,8 +350,22 @@ final class CompanionPanelContent: NSView {
     }
 
     private final class DragRail: NSView {
+        var onWindowDrag: ((NSEvent) -> Void)?
+
+        override var mouseDownCanMoveWindow: Bool { false }
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
         override func mouseDown(with event: NSEvent) {
-            window?.performDrag(with: event)
+            onWindowDrag?(event)
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            onWindowDrag?(event)
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            onWindowDrag?(event)
         }
     }
 }

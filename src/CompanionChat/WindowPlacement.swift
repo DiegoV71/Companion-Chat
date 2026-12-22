@@ -303,18 +303,13 @@ final class WindowPlacement {
                                     horizontalInset: settings.horizontalInset, verticalInset: settings.verticalInset)
     }
 
-    func isAtAnchor(_ frame: NSRect) -> Bool {
-        guard let screen = Self.screen(containing: frame) else { return false }
-        return anchor(near: frame, in: screen.visibleFrame, within: Self.anchorTolerance) != nil
-    }
-
-    func snapFrame(for frame: NSRect) -> NSRect? {
+    func snapFrame(for frame: NSRect, excluding excludedFrame: NSRect? = nil) -> NSRect? {
         guard let screen = Self.screen(containing: frame) else { return nil }
-        return anchor(near: frame, in: screen.visibleFrame, within: Self.snapRadius)?.frame
+        return anchor(near: frame, in: screen.visibleFrame, within: Self.snapRadius, excluding: excludedFrame)?.frame
     }
 
     private func anchor(
-        near frame: NSRect, in visibleArea: NSRect, within radius: CGFloat
+        near frame: NSRect, in visibleArea: NSRect, within radius: CGFloat, excluding excludedFrame: NSRect? = nil
     ) -> (anchor: WindowPlacementSettings.Anchor, frame: NSRect)? {
         guard frame.width <= visibleArea.width, frame.height <= visibleArea.height else { return nil }
         var nearest: (anchor: WindowPlacementSettings.Anchor, frame: NSRect)?
@@ -324,6 +319,7 @@ final class WindowPlacement {
                 size: frame.size, visibleArea: visibleArea, anchor: anchor, offset: nil,
                 horizontalInset: settings.horizontalInset, verticalInset: settings.verticalInset
             )
+            guard target != excludedFrame else { continue }
             let targetDistance = hypot(target.minX - frame.minX, target.minY - frame.minY)
             if targetDistance <= distance {
                 nearest = (anchor, target)

@@ -26,10 +26,12 @@ shasum -a 256 -c Companion-Chat-1.0.0-macos-universal.zip.sha
 
 Dans l’app compilée, testez les deux raccourcis globaux, le changement de thème et de langue dans **Général**, ainsi que l’enregistrement d’un raccourci et la gestion des conflits. Vérifiez la connexion avec un compte de test. Utilisez des captures contenant des données de test dans les contenus publics.
 
-## Préparer un brouillon sur GitHub
+## Publier une version sur GitHub
 
-Lors d’un envoi sur `main`, d’une pull request ou d’une exécution manuelle, le workflow assemble les quatre fichiers et les enregistre dans un artefact GitHub Actions. L’envoi d’un tag de version, par exemple `v1.0.0`, crée ou met à jour un brouillon de release. Le tag doit correspondre à la version indiquée dans `Info.plist`.
+En CI, GitVersion calcule la version à partir de l’historique Git complet et de ses tags. Le workflow écrit cette version dans `Info.plist` avant la compilation. L’empaquetage local utilise la version indiquée dans `Info.plist`.
 
-Pour une exécution manuelle, choisissez la branche `main`. Le runner par défaut est `macos-26-intel`. Vous pouvez sélectionner `macos-26` lors du lancement manuel. Si vous indiquez un tag existant, comme `v1.0.0`, dans le champ facultatif `release_tag`, le workflow compile le commit associé à ce tag.
+Pour publier une version, lancez **Build Companion Chat** sur `main` avec `publish_release` activé. Après avoir vérifié les quatre fichiers, le workflow crée le tag `vX.Y.Z` sur le commit compilé et publie la version avec ces fichiers. L’envoi d’un tag valide correspondant à une version stable publie aussi la version.
 
-Vérifiez le brouillon et les notes de version avant la publication. L’application porte une signature ad hoc. Le PKG est dépourvu de signature Developer ID, et les fichiers ne sont pas notariés.
+Lors d’un envoi sur `main`, d’une pull request ou d’une exécution manuelle avec `publish_release` désactivé, les fichiers sont uniquement enregistrés dans un artefact GitHub Actions. Lors d’une compilation manuelle, vous pouvez choisir `macos-26-intel` (par défaut) ou `macos-26`. Pour compiler le commit d’un tag existant, saisissez ce tag, par exemple `v1.0.0`, dans `release_tag`.
+
+L’application porte une signature ad hoc. Le PKG est dépourvu de signature Developer ID, et les fichiers ne sont pas notariés.

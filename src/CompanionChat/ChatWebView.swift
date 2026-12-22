@@ -12,7 +12,7 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
     var onLoad: (() -> Void)?
     var onConversationURLChange: ((URL?) -> Void)?
     var onUnhandledEscape: (() -> Void)?
-    var onComposerColorChange: ((ComposerColor?) -> Void)?
+    var onPageColorsChange: ((ChatPageColors?) -> Void)?
     var isChoosingAttachment: Bool { openFilePanel != nil }
 
     private var lastChatURL = homeURL
@@ -55,7 +55,7 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
             source: linkActivationScript, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient
         ))
         configuration.userContentController.addUserScript(WKUserScript(
-            source: ComposerColor.script, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient
+            source: ChatPageColors.script, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient
         ))
         return WKWebView(frame: .zero, configuration: configuration)
     }
@@ -168,7 +168,7 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
         urlObservation = nil
         activatedLink = nil
         needsLanguageRefresh = false
-        onComposerColorChange?(nil)
+        onPageColorsChange?(nil)
         view.stopLoading()
         view.navigationDelegate = nil
         view.uiDelegate = nil
@@ -535,7 +535,7 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
         guard webView === view else { return }
         activatedLink = nil
         if webView.url.map(Self.isChatURL) != true {
-            onComposerColorChange?(nil)
+            onPageColorsChange?(nil)
         }
     }
 
@@ -699,7 +699,7 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
 
     private static let escapeMessage = "companionUnhandledEscape"
     private static let linkActivationMessage = "companionLinkActivation"
-    private static let pageMessageNames = [escapeMessage, linkActivationMessage, ComposerColor.messageName]
+    private static let pageMessageNames = [escapeMessage, linkActivationMessage, ChatPageColors.messageName]
     private static let linkActivationScript = """
     window.addEventListener('click', event => {
       if (!event.isTrusted || event.button !== 0) return;
@@ -754,9 +754,9 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
                 } else {
                     owner.activatedLink = nil
                 }
-            case ComposerColor.messageName:
-                if let color = ComposerColor.decode(message.body) {
-                    owner.onComposerColorChange?(color)
+            case ChatPageColors.messageName:
+                if let color = ChatPageColors.decode(message.body) {
+                    owner.onPageColorsChange?(color)
                 }
             default:
                 break

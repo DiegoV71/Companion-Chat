@@ -1,14 +1,14 @@
 import AppKit
 
-struct ComposerColor {
+struct ChatPageColors {
     let backgroundColor: NSColor?
     let foregroundColor: NSColor?
 
-    static let messageName = "companionComposerColor"
+    static let messageName = "companionChatPageColors"
 
-    static func decode(_ body: Any) -> ComposerColor? {
+    static func decode(_ body: Any) -> ChatPageColors? {
         guard let colors = body as? [Any], colors.count == 2 else { return nil }
-        return ComposerColor(backgroundColor: color(from: colors[0]), foregroundColor: color(from: colors[1]))
+        return ChatPageColors(backgroundColor: color(from: colors[0]), foregroundColor: color(from: colors[1]))
     }
 
     private static func color(from value: Any) -> NSColor? {
@@ -37,27 +37,26 @@ struct ComposerColor {
 
         function sample() {
             scheduled = false;
+            if (!document.body) return;
             const field = document.getElementById('prompt-textarea');
+            const surface = field?.closest('main') ?? document.querySelector('main') ?? document.body;
             let background = null;
-            let foreground = null;
-            if (field) {
-                context.clearRect(0, 0, 1, 1);
-                context.globalCompositeOperation = 'destination-over';
-                for (let element = field; element; element = element.parentElement) {
-                    context.fillStyle = getComputedStyle(element).backgroundColor;
-                    context.fillRect(0, 0, 1, 1);
-                    const channels = pixel();
-                    if (channels[3] === 255) {
-                        background = channels;
-                        break;
-                    }
-                }
-                context.globalCompositeOperation = 'source-over';
-                context.clearRect(0, 0, 1, 1);
-                context.fillStyle = getComputedStyle(field).color;
+            context.clearRect(0, 0, 1, 1);
+            context.globalCompositeOperation = 'destination-over';
+            for (let element = surface; element; element = element.parentElement) {
+                context.fillStyle = getComputedStyle(element).backgroundColor;
                 context.fillRect(0, 0, 1, 1);
-                foreground = pixel();
+                const channels = pixel();
+                if (channels[3] === 255) {
+                    background = channels;
+                    break;
+                }
             }
+            context.globalCompositeOperation = 'source-over';
+            context.clearRect(0, 0, 1, 1);
+            context.fillStyle = getComputedStyle(surface).color;
+            context.fillRect(0, 0, 1, 1);
+            const foreground = pixel();
 
             const colors = [background, foreground];
             const message = JSON.stringify(colors);

@@ -26,10 +26,12 @@ shasum -a 256 -c Companion-Chat-1.0.0-macos-universal.zip.sha
 
 Teste in der erstellten App beide globalen Tastaturkurzbefehle, den Wechsel von Erscheinungsbild und Sprache unter „Allgemein“, die Aufzeichnung neuer Kurzbefehle und deren Verhalten bei Konflikten. Verwende für den Anmeldetest ein Testkonto. Verwende in öffentlichen Unterlagen Screenshots mit Testdaten.
 
-## Einen Release-Entwurf auf GitHub erstellen
+## Ein Release auf GitHub veröffentlichen
 
-Bei Pushes nach `main`, bei Pull Requests und bei manuellen Workflow-Läufen werden alle vier Dateien erstellt und als GitHub-Actions-Artefakt gespeichert. Wenn du einen Versions-Tag wie `v1.0.0` pushst, erstellt oder aktualisiert der Workflow zusätzlich einen Release-Entwurf. Der Tag muss mit der Version in `Info.plist` übereinstimmen.
+In CI ermittelt GitVersion die Version aus dem vollständigen Git-Verlauf und den Tags. Der Workflow schreibt die Version vor dem Build in `Info.plist`. Die lokale Paketierung verwendet die Version aus `Info.plist`.
 
-Wähle für einen manuellen Lauf den Branch `main`. Standardmäßig läuft der Workflow auf `macos-26-intel`. Beim manuellen Start kannst du `macos-26` auswählen. Gib optional einen vorhandenen Tag wie `v1.0.0` in `release_tag` ein, um den Commit dieses Tags zu bauen.
+Starte zur Veröffentlichung **Build Companion Chat** auf `main` mit aktiviertem `publish_release`. Sobald der Workflow die vier Dateien geprüft hat, erstellt er den Tag `vX.Y.Z` für den gebauten Commit und veröffentlicht das Release mit diesen Dateien. Auch ein Push mit einem gültigen Tag für eine stabile Version veröffentlicht ein Release.
 
-Prüfe den Entwurf und die Versionshinweise vor der Veröffentlichung. Die App ist ad hoc signiert. Das PKG hat keine Developer-ID-Signatur, und die Dateien sind nicht notarisiert.
+Bei Pushes nach `main`, bei Pull Requests und bei manuellen Läufen mit deaktiviertem `publish_release` werden die Dateien nur als GitHub-Actions-Artefakt gespeichert. Bei einem manuellen Build kannst du zwischen `macos-26-intel` (Standard) und `macos-26` wählen. Gib einen vorhandenen Tag wie `v1.0.0` in `release_tag` ein, um den Commit dieses Tags zu bauen.
+
+Die App ist ad hoc signiert. Das PKG hat keine Developer-ID-Signatur, und die Dateien sind nicht notarisiert.

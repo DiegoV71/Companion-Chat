@@ -9,6 +9,6 @@ let package = Package(
         .executable(name: "CompanionChat", targets: ["CompanionChat"]),
     ],
     targets: [
-        .executableTarget(name: "CompanionChat"),
+        .executableTarget(name: "CompanionChat", path: "src/CompanionChat"),
     ]
 )

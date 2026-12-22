@@ -17,6 +17,14 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
         var homeURL: URL { self == .chat ? ChatWebView.homeURL : ChatWebView.codexURL }
     }
 
+    private struct PanelDrag {
+        let frame: NSRect
+        let pointer: NSPoint
+        let canSnap: Bool
+        let startingSnapFrame: NSRect?
+        var moved = false
+    }
+
     private let appInstance: AppInstance
     private let defaults = UserDefaults.standard
     private let regularChat = ChatWebView()
@@ -44,7 +52,7 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private var shortcutError: (any Error)?
     private var codexShortcutError: (any Error)?
     private var renderedLanguage = L10n.effectiveLanguage
-    private var composerAppearances: [Mode: ComposerColor] = [:]
+    private var pageColorsByMode: [Mode: ChatPageColors] = [:]
     private var chatNotices: [Mode: String] = [:]
     private var shortcut = Shortcut.default
     private var codexShortcut = Shortcut.codexDefault
@@ -78,7 +86,7 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
         preview.contentView = outline
         return preview
     }()
-    private var snapTrackingTimer: Timer?
+    private var panelDrag: PanelDrag?
     private var previewedSnapFrame: NSRect?
     private var isApplyingFrame = false
     private var didFinishLaunching = false
@@ -226,7 +234,7 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {
-        stopTrackingPanelSnap()
+        cancelPanelDrag()
         settings?.updateDisplays(placement.displays)
         if panel.isVisible {
             if frameBeforeExpansion != nil, let screen = panel.screen ?? NSScreen.main {
@@ -259,7 +267,6 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
         panel.runKeyEquivalent = { [weak self] event in
             self?.runCommand(for: event) ?? false
         }
-        panel.willStartDrag = { [weak self] in self?.trackPanelSnap() }
 
         notice.lineBreakMode = .byTruncatingTail
         notice.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -281,7 +288,8 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
             openInBrowserTarget: self, openInBrowserAction: #selector(openInBrowser),
             panelActionTarget: self, copyConversationLinkAction: #selector(copyConversationLink),
             switchModeAction: #selector(switchPanelMode),
-            moreMenu: moreMenu, controlsPlacement: controlsPlacement
+            moreMenu: moreMenu, controlsPlacement: controlsPlacement,
+            onWindowDrag: { [weak self] event in self?.handlePanelDrag(event) }
         )
         panelContent = content
         panel.contentView = content
@@ -306,9 +314,9 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
             }
             if mode == pageMode { updateConversationButtons() }
         }
-        page.onComposerColorChange = { [weak self] color in
+        page.onPageColorsChange = { [weak self] color in
             guard let self else { return }
-            composerAppearances[pageMode] = color
+            pageColorsByMode[pageMode] = color
             if mode == pageMode { updateModeAppearance() }
         }
         page.onUnhandledEscape = { [weak self] in
@@ -334,8 +342,8 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private func updateModeAppearance() {
         panel.title = mode == .chat ? "Companion Chat — ChatGPT" : "Companion Chat — Codex"
         panelContent?.setCodexMode(mode == .codex)
-        let appearance = composerAppearances[mode]
-        panelContent?.setComposerAppearance(
+        let appearance = pageColorsByMode[mode]
+        panelContent?.setPageColors(
             backgroundColor: appearance?.backgroundColor, foregroundColor: appearance?.foregroundColor
         )
         notice.stringValue = chatNotices[mode] ?? ""
@@ -597,7 +605,7 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     @objc private func hide() {
         guard panel.isVisible, !visibilityAnimation.isConcealing, !chat.focusOpenFilePanel() else { return }
-        stopTrackingPanelSnap()
+        cancelPanelDrag()
         let hadFocus = panel.isKeyWindow
         let animation = animationSettings
         visibilityAnimation.conceal(
@@ -662,34 +670,37 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     func windowWillStartLiveResize(_ notification: Notification) {
-        stopTrackingPanelSnap()
+        cancelPanelDrag()
         if !isApplyingFrame { finishExpansion() }
     }
 
-    private func trackPanelSnap() {
-        stopTrackingPanelSnap()
-        let start = panel.frame
-        guard frameBeforeExpansion == nil, !placement.isAtAnchor(start) else { return }
-
-        // The Window Server handles the drag and may consume the mouse-up event.
-        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.updatePanelSnap(from: start) }
+    private func handlePanelDrag(_ event: NSEvent) {
+        let pointer = panel.convertPoint(toScreen: event.locationInWindow)
+        if event.type == .leftMouseDown {
+            cancelPanelDrag()
+            let frame = panel.frame
+            let canSnap = frameBeforeExpansion == nil
+            panelDrag = PanelDrag(frame: frame, pointer: pointer, canSnap: canSnap,
+                                  startingSnapFrame: canSnap ? placement.snapFrame(for: frame) : nil)
+            return
         }
-        snapTrackingTimer = timer
-        RunLoop.main.add(timer, forMode: .common)
-    }
 
-    private func updatePanelSnap(from start: NSRect) {
-        let frame = panel.frame
-        let target = frame == start ? nil : placement.snapFrame(for: frame)
-        if NSEvent.pressedMouseButtons & 1 == 0 {
-            stopTrackingPanelSnap()
-            if let target {
-                applyFrame(target)
-                placement.didMove(to: panel.frame)
-            }
-        } else {
+        guard var drag = panelDrag else { return }
+        let frame = drag.frame.offsetBy(dx: pointer.x - drag.pointer.x, dy: pointer.y - drag.pointer.y)
+        if event.type == .leftMouseDragged {
+            drag.moved = drag.moved || frame != drag.frame
+            panelDrag = drag
+            guard drag.moved else { return }
+            applyFrame(frame)
+            let target = drag.canSnap ? placement.snapFrame(for: frame, excluding: drag.startingSnapFrame) : nil
             showSnapPreview(at: target)
+        } else if event.type == .leftMouseUp {
+            cancelPanelDrag()
+            guard drag.moved else { return }
+            let target = drag.canSnap ? placement.snapFrame(for: frame, excluding: drag.startingSnapFrame) : nil
+            let animateSnap = target != nil && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            applyFrame(target ?? frame, animated: animateSnap)
+            if frameBeforeExpansion == nil { placement.didMove(to: panel.frame) }
         }
     }
 
@@ -708,9 +719,8 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
         snapPreview.order(.below, relativeTo: panel.windowNumber)
     }
 
-    private func stopTrackingPanelSnap() {
-        snapTrackingTimer?.invalidate()
-        snapTrackingTimer = nil
+    private func cancelPanelDrag() {
+        panelDrag = nil
         showSnapPreview(at: nil)
     }
 
@@ -721,7 +731,7 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     @objc private func toggleExpanded() {
         guard panel.isVisible, panel.attachedSheet == nil else { return }
-        stopTrackingPanelSnap()
+        cancelPanelDrag()
         if let frame = frameBeforeExpansion {
             applyFrame(placement.constrainVisible(frame))
             finishExpansion()
@@ -778,11 +788,11 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
         chat.goForward()
     }
 
-    private func applyFrame(_ frame: NSRect) {
+    private func applyFrame(_ frame: NSRect, animated: Bool = false) {
         guard frame != panel.frame else { return }
         isApplyingFrame = true
         defer { isApplyingFrame = false }
-        panel.setFrame(frame, display: panel.isVisible)
+        panel.setFrame(frame, display: panel.isVisible, animate: animated)
     }
 
     @objc private func retry() {
@@ -1128,11 +1138,9 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
 private final class CompanionPanel: NSPanel {
     var runKeyEquivalent: ((NSEvent) -> Bool)?
     var cancelAction: (() -> Bool)?
-    var willStartDrag: (() -> Void)?
 
-    override func performDrag(with event: NSEvent) {
-        willStartDrag?()
-        super.performDrag(with: event)
+    override func animationResizeTime(_ newFrame: NSRect) -> TimeInterval {
+        0.18
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {

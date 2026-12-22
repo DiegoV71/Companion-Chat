@@ -15,6 +15,10 @@ on:
         description: Existing version tag to build, for example v1.0.0
         type: string
         required: false
+      publish_release:
+        description: Publish a release from main using the version calculated by GitVersion
+        type: boolean
+        default: false
   push:
     branches:
       - main
@@ -32,13 +36,20 @@ jobs:
     outputs:
       artifact_name: ${{ steps.version.outputs.artifact_name }}
       basename: ${{ steps.version.outputs.basename }}
+      tag: ${{ steps.version.outputs.tag }}
+      source_sha: ${{ steps.version.outputs.source_sha }}
     steps:
       - name: Select source ref
         id: source
         shell: bash
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
+          PUBLISH_RELEASE: ${{ inputs.publish_release }}
         run: |
+          if [[ "$PUBLISH_RELEASE" == true && ( "$GITHUB_REF" != refs/heads/main || -n "$RELEASE_TAG" ) ]]; then
+            echo "::error::Manual publication requires main and an empty release_tag"
+            exit 1
+          fi
           ref="$GITHUB_SHA"
           if [[ -n "$RELEASE_TAG" ]]; then
             if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -53,27 +64,41 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.source.outputs.ref }}
+          fetch-depth: 0
           persist-credentials: false
 
-      - name: Check release version
+      - name: Set up GitVersion
+        uses: gittools/actions/gitversion/setup@639a71918d098cdba75622026c360b972e603bb1 # v4.4.0
+        with:
+          versionSpec: '6.8.2'
+
+      - name: Calculate version from Git history
+        id: gitversion
+        uses: gittools/actions/gitversion/execute@639a71918d098cdba75622026c360b972e603bb1 # v4.4.0
+
+      - name: Apply version to the app bundle
         id: version
         shell: bash
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
+          APP_VERSION: ${{ steps.gitversion.outputs.majorMinorPatch }}
         run: |
-          version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' packaging/Info.plist)"
-          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          if [[ ! "$APP_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::Expected a numeric major.minor.patch app version"
             exit 1
           fi
           if [[ "$GITHUB_REF_TYPE" == tag && -z "$RELEASE_TAG" ]]; then
             RELEASE_TAG="$GITHUB_REF_NAME"
           fi
-          if [[ -n "$RELEASE_TAG" && "$RELEASE_TAG" != "v$version" ]]; then
-            echo "::error::Tag $RELEASE_TAG does not match app version $version"
+          if [[ -n "$RELEASE_TAG" && "$RELEASE_TAG" != "v$APP_VERSION" ]]; then
+            echo "::error::Tag $RELEASE_TAG does not match GitVersion $APP_VERSION"
             exit 1
           fi
-          printf 'basename=Companion-Chat-%s-macos-universal\n' "$version" >> "$GITHUB_OUTPUT"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $APP_VERSION" packaging/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $GITHUB_RUN_NUMBER" packaging/Info.plist
+          printf 'tag=v%s\n' "$APP_VERSION" >> "$GITHUB_OUTPUT"
+          printf 'source_sha=%s\n' "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          printf 'basename=Companion-Chat-%s-macos-universal\n' "$APP_VERSION" >> "$GITHUB_OUTPUT"
           printf 'artifact_name=Companion-Chat-macos-universal-%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 
       - name: Set up Node.js
@@ -122,15 +147,17 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
 
-  draft-release:
-    if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
+  publish-release:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.publish_release)
+      || (github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted)
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
     concurrency:
-      group: companion-chat-draft-${{ github.ref }}
+      group: companion-chat-release-${{ needs.build.outputs.tag }}
       cancel-in-progress: false
     steps:
       - name: Download release files
@@ -139,12 +166,14 @@ jobs:
           name: ${{ needs.build.outputs.artifact_name }}
           path: release-assets
 
-      - name: Create or complete a draft release
+      - name: Publish GitHub release
         shell: bash
         working-directory: release-assets
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_BASENAME: ${{ needs.build.outputs.basename }}
+          RELEASE_TAG: ${{ needs.build.outputs.tag }}
+          SOURCE_SHA: ${{ needs.build.outputs.source_sha }}
         run: |
           zip="$RELEASE_BASENAME.zip"
           files=("$zip" "$zip.sha" "$RELEASE_BASENAME.pkg" "$RELEASE_BASENAME.dmg")
@@ -156,59 +185,26 @@ jobs:
           test "$(cat "$zip.sha")" = "$checksum"
 
           expected_names="$(printf '%s\n' "${files[@]}" | jq -Rsc 'split("\n")[:-1] | sort')"
-          releases="repos/$GITHUB_REPOSITORY/releases"
-          find_release() {
-            gh api --paginate --slurp "$releases" | jq -c --arg tag "$GITHUB_REF_NAME" '
-              [.[][] | select(.tag_name == $tag)]
-              | if length > 1 then error("Multiple releases match this tag") else .[0] end
-            '
-          }
-
-          release="$(find_release)"
-          if [[ "$release" == null ]]; then
-            gh release create --repo "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" \
-              --draft --verify-tag --title "Companion Chat ${GITHUB_REF_NAME#v}" --generate-notes
-            release="$(find_release)"
-          fi
-          if jq -e '.draft == false' <<< "$release" >/dev/null; then
-            echo "Release $GITHUB_REF_NAME is already published"
-            exit 0
-          fi
-          jq -e '.draft == true' <<< "$release" >/dev/null
-          release_id="$(jq -er '.id | numbers' <<< "$release")"
-          jq -e --argjson names "$expected_names" '
-            all(.assets[]; .name as $name | ($names | index($name)) != null)
-            and all(.assets[]; .state == "uploaded")
-          ' <<< "$release" >/dev/null
-
-          asset_exists() {
-            jq -e --arg name "$1" 'any(.assets[]; .name == $name)' <<< "$release" >/dev/null
-          }
-
-          # A rebuild can change the ZIP bytes without changing the app version.
-          # If the draft already has a ZIP, its digest is authoritative.
-          if asset_exists "$zip"; then
-            digest="$(jq -er --arg name "$zip" '.assets[] | select(.name == $name) | .digest' <<< "$release")"
-            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
-            printf '%s  %s\n' "${digest#sha256:}" "$zip" > "$zip.sha"
-          fi
-          if asset_exists "$zip.sha"; then
-            digest="$(sha256sum "$zip.sha" | cut -d ' ' -f 1)"
-            jq -e --arg name "$zip.sha" --arg digest "sha256:$digest" '
-              any(.assets[]; .name == $name and .digest == $digest)
-            ' <<< "$release" >/dev/null
+          tag_ref="refs/tags/$RELEASE_TAG"
+          refs="$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$tag_ref" "$tag_ref^{}")"
+          tag_sha="$(awk -v ref="$tag_ref" '$2 == ref {sha = $1} $2 == ref "^{}" {peeled = $1} END {print peeled ? peeled : sha}' <<< "$refs")"
+          if [[ -n "$tag_sha" && "$tag_sha" != "$SOURCE_SHA" ]]; then
+            echo "::error::Release tag $RELEASE_TAG already points to a different commit"
+            exit 1
           fi
 
-          for file in "${files[@]}"; do
-            if asset_exists "$file"; then
-              continue
-            fi
-            gh api "$releases/$release_id" | jq -e '.draft == true' >/dev/null
-            gh api --method POST -H 'Content-Type: application/octet-stream' --input "$file" \
-              "https://uploads.github.com/$releases/$release_id/assets?name=$file" >/dev/null
-          done
+          options=(--target "$SOURCE_SHA")
+          if [[ -n "$tag_sha" ]]; then
+            options=(--verify-tag)
+          fi
+          if ! gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" \
+              "${options[@]}" --title "Companion Chat ${RELEASE_TAG#v}" --generate-notes
+          fi
 
-          gh api "$releases/$release_id" | jq -e --argjson names "$expected_names" '
-            .draft == true and ([.assets[].name] | sort) == $names
-            and all(.assets[]; .state == "uploaded")
-          ' >/dev/null
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets,url \
+            | jq -er --argjson names "$expected_names" '
+                select((.isDraft | not) and ([.assets[].name] | sort) == $names
+                  and all(.assets[]; .state == "uploaded"))
+                | .url
+              '

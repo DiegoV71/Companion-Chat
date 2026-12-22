@@ -26,10 +26,12 @@ shasum -a 256 -c Companion-Chat-1.0.0-macos-universal.zip.sha
 
 In the built app, check both global shortcuts, language and appearance under General, shortcut recording, and conflict handling. Use a test account to check sign-in and sample data in public screenshots.
 
-## GitHub release draft
+## Publish a GitHub release
 
-Pushes to `main`, pull requests, and manual workflow runs build and upload all four files as a GitHub Actions artifact. Pushing a version tag such as `v1.0.0` also creates or updates a release draft. The tag must match the version in `Info.plist`.
+In CI, GitVersion calculates the version from the full Git history and its tags. The workflow writes the version to `Info.plist` before building. Local packaging reads the version already present in `Info.plist`.
 
-For a manual run, choose the `main` branch. The default runner is `macos-26-intel`, and you can select `macos-26` for the manual run. Optionally enter an existing tag such as `v1.0.0` in `release_tag` to build that version at its tagged commit.
+To publish, run **Build Companion Chat** from `main` with `publish_release` enabled. After verifying the four files, the workflow creates the `vX.Y.Z` tag for the built commit and publishes the release with those files. Pushing a valid stable version tag also publishes a release.
 
-Review the draft and release notes before making the release public. The app uses an ad hoc signature. The installer package has no Developer ID signature, and the artifacts are not notarized.
+Pushes to `main`, pull requests, and manual runs with `publish_release` disabled upload the files only as a GitHub Actions artifact. For a manual build, select `macos-26-intel` (the default) or `macos-26`. To build the commit of an existing tag, enter the tag, such as `v1.0.0`, in `release_tag`.
+
+The app uses an ad hoc signature. The installer package has no Developer ID signature, and the artifacts are not notarized.
