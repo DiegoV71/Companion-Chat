@@ -3,7 +3,21 @@ name: Build Companion Chat
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      macos_runner:
+        description: macOS runner used to build the universal app
+        type: choice
+        default: macos-26-intel
+        options:
+          - macos-26-intel
+          - macos-26
+      release_tag:
+        description: Existing version tag to build, for example v1.0.0
+        type: string
+        required: false
   push:
+    branches:
+      - main
     tags:
       - 'v[0-9]*'
 
@@ -13,28 +27,50 @@ permissions:
 jobs:
   build:
     if: github.event_name != 'push' || !github.event.deleted
-    runs-on: macos-26
-    timeout-minutes: 15
+    runs-on: ${{ inputs.macos_runner || 'macos-26-intel' }}
+    timeout-minutes: 60
     outputs:
       artifact_name: ${{ steps.version.outputs.artifact_name }}
       basename: ${{ steps.version.outputs.basename }}
     steps:
+      - name: Select source ref
+        id: source
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          ref="$GITHUB_SHA"
+          if [[ -n "$RELEASE_TAG" ]]; then
+            if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::Release tag must have the form v1.2.3"
+              exit 1
+            fi
+            ref="refs/tags/$RELEASE_TAG"
+          fi
+          printf 'ref=%s\n' "$ref" >> "$GITHUB_OUTPUT"
+
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ steps.source.outputs.ref }}
           persist-credentials: false
 
       - name: Check release version
         id: version
         shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' packaging/Info.plist)"
           if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::Expected a numeric major.minor.patch app version"
             exit 1
           fi
-          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match app version $version"
+          if [[ "$GITHUB_REF_TYPE" == tag && -z "$RELEASE_TAG" ]]; then
+            RELEASE_TAG="$GITHUB_REF_NAME"
+          fi
+          if [[ -n "$RELEASE_TAG" && "$RELEASE_TAG" != "v$version" ]]; then
+            echo "::error::Tag $RELEASE_TAG does not match app version $version"
             exit 1
           fi
           printf 'basename=Companion-Chat-%s-macos-universal\n' "$version" >> "$GITHUB_OUTPUT"
