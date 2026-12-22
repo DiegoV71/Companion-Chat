@@ -30,7 +30,7 @@ Teste in der erstellten App beide globalen Tastaturkurzbefehle, den Wechsel von 
 
 In CI ermittelt GitVersion die Version aus dem vollständigen Git-Verlauf und den Tags. Der Workflow schreibt die Version vor dem Build in `Info.plist`. Die lokale Paketierung verwendet die Version aus `Info.plist`.
 
-Starte zur Veröffentlichung **Build Companion Chat** auf `main` mit aktiviertem `publish_release`. Sobald der Workflow die vier Dateien geprüft hat, erstellt er den Tag `vX.Y.Z` für den gebauten Commit und veröffentlicht das Release mit diesen Dateien. Auch ein Push mit einem gültigen Tag für eine stabile Version veröffentlicht ein Release.
+Starte zur Veröffentlichung **Build Companion Chat** auf `main` mit aktiviertem `publish_release`. Sobald der Workflow die vier Dateien geprüft hat, erstellt er den Tag `vX.Y.Z` für den gebauten Commit und veröffentlicht das Release mit diesen Dateien. Auch ein Push mit einem gültigen Tag für eine stabile Version veröffentlicht ein Release. CI ergänzt die von GitHub generierten Versionshinweise um eine Liste der Commits seit dem vorherigen stabilen Tag.
 
 Bei Pushes nach `main`, bei Pull Requests und bei manuellen Läufen mit deaktiviertem `publish_release` werden die Dateien nur als GitHub-Actions-Artefakt gespeichert. Bei einem manuellen Build kannst du zwischen `macos-26-intel` (Standard) und `macos-26` wählen. Gib einen vorhandenen Tag wie `v1.0.0` in `release_tag` ein, um den Commit dieses Tags zu bauen.
 

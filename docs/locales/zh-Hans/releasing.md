@@ -30,7 +30,7 @@ shasum -a 256 -c Companion-Chat-1.0.0-macos-universal.zip.sha
 
 在 CI 中，GitVersion 根据完整的 Git 历史和标签计算版本。工作流在构建前将版本写入 `Info.plist`。本地打包时使用 `Info.plist` 中已有的版本。
 
-要发布版本，请在 `main` 分支上运行 **Build Companion Chat**，并启用 `publish_release`。验证四个文件后，工作流会为本次构建的提交创建 `vX.Y.Z` 标签，并发布版本及这些文件。推送有效的稳定版本标签也会发布版本。
+要发布版本，请在 `main` 分支上运行 **Build Companion Chat**，并启用 `publish_release`。验证四个文件后，工作流会为本次构建的提交创建 `vX.Y.Z` 标签，并发布版本及这些文件。推送有效的稳定版本标签也会发布版本。CI 会在 GitHub 自动生成的发行说明中补充自上一个稳定版本标签以来的提交列表。
 
 向 `main` 推送、发起拉取请求，或在关闭 `publish_release` 的情况下手动运行时，文件仅保存为 GitHub Actions 构建产物。手动构建可选择 `macos-26-intel`（默认）或 `macos-26`。若要构建已有标签所指向的提交，请在 `release_tag` 中输入该标签，例如 `v1.0.0`。
 

@@ -30,7 +30,7 @@ Dans l’app compilée, testez les deux raccourcis globaux, le changement de th�
 
 En CI, GitVersion calcule la version à partir de l’historique Git complet et de ses tags. Le workflow écrit cette version dans `Info.plist` avant la compilation. L’empaquetage local utilise la version indiquée dans `Info.plist`.
 
-Pour publier une version, lancez **Build Companion Chat** sur `main` avec `publish_release` activé. Après avoir vérifié les quatre fichiers, le workflow crée le tag `vX.Y.Z` sur le commit compilé et publie la version avec ces fichiers. L’envoi d’un tag valide correspondant à une version stable publie aussi la version.
+Pour publier une version, lancez **Build Companion Chat** sur `main` avec `publish_release` activé. Après avoir vérifié les quatre fichiers, le workflow crée le tag `vX.Y.Z` sur le commit compilé et publie la version avec ces fichiers. L’envoi d’un tag valide correspondant à une version stable publie aussi la version. La CI complète les notes de version générées par GitHub avec la liste des commits depuis le précédent tag stable.
 
 Lors d’un envoi sur `main`, d’une pull request ou d’une exécution manuelle avec `publish_release` désactivé, les fichiers sont uniquement enregistrés dans un artefact GitHub Actions. Lors d’une compilation manuelle, vous pouvez choisir `macos-26-intel` (par défaut) ou `macos-26`. Pour compiler le commit d’un tag existant, saisissez ce tag, par exemple `v1.0.0`, dans `release_tag`.
 

@@ -160,6 +160,13 @@ jobs:
       group: companion-chat-release-${{ needs.build.outputs.tag }}
       cancel-in-progress: false
     steps:
+      - name: Check out release history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.build.outputs.source_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
       - name: Download release files
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -198,13 +205,27 @@ jobs:
             options=(--verify-tag)
           fi
           if ! gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            previous_tag="$(git tag --merged "$SOURCE_SHA" --sort=-version:refname |
+              awk -v tag="$RELEASE_TAG" '$0 != tag && /^v[0-9]+\.[0-9]+\.[0-9]+$/ && !previous {previous = $0} END {print previous}')"
+            notes_range="$SOURCE_SHA"
+            if [[ -n "$previous_tag" ]]; then
+              notes_range="$previous_tag..$SOURCE_SHA"
+              options+=(--notes-start-tag "$previous_tag")
+            fi
+            notes_file="$RUNNER_TEMP/companion-chat-release-notes.md"
+            {
+              printf '## Commits\n\n'
+              git log --no-merges --format='- %s (%h)' "$notes_range"
+            } > "$notes_file"
             gh release create "$RELEASE_TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" \
-              "${options[@]}" --title "Companion Chat ${RELEASE_TAG#v}" --generate-notes
+              "${options[@]}" --title "Companion Chat ${RELEASE_TAG#v}" \
+              --notes-file "$notes_file" --generate-notes
           fi
 
-          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets,url \
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets,body,url \
             | jq -er --argjson names "$expected_names" '
                 select((.isDraft | not) and ([.assets[].name] | sort) == $names
+                  and (.body | contains("## Commits"))
                   and all(.assets[]; .state == "uploaded"))
                 | .url
               '
