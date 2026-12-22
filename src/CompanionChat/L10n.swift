@@ -72,4 +72,10 @@ enum L10n {
         let template = catalogs[language]?.localizedString(forKey: key, value: fallback, table: nil) ?? fallback
         return arguments.isEmpty ? template : String(format: template, locale: Locale(identifier: language.rawValue), arguments: arguments)
     }
+
+    static func releaseNotes(for version: String) -> [String] {
+        let fallback = catalogs[.english]?.localizedString(forKey: version, value: version, table: "WhatsNew") ?? version
+        let notes = catalogs[effectiveLanguage]?.localizedString(forKey: version, value: fallback, table: "WhatsNew") ?? fallback
+        return notes == version ? [] : notes.split(whereSeparator: \.isNewline).map(String.init)
+    }
 }

@@ -80,10 +80,6 @@
 "Скопировать версию и сборку" = "Copy Version and Build";
 "Автор — %@" = "Author: %@";
 "Что нового" = "What’s New";
-"Версия 0.1.0" = "Version 0.1.0";
-"Плавающая панель ChatGPT с сохранением сеанса входа." = "Floating ChatGPT panel that keeps you signed in.";
-"Настройки размера, положения на экране и горячих клавиш." = "Settings for window size, screen position and shortcuts.";
-"Открытие текущего разговора в настольном ChatGPT." = "Open the current conversation in the ChatGPT desktop app.";
 "Версия скопирована" = "Version copied";
 "Изменить глобальное сочетание клавиш" = "Change Global Keyboard Shortcut";
 "Изменить сочетание" = "Change Shortcut";
@@ -214,3 +210,4 @@
 "Проверять автоматически" = "Check Automatically";
 "Устанавливать автоматически" = "Install Automatically";
 "Обновления недоступны в этой сборке." = "Updates are unavailable in this build.";
+"Описание релиза на GitHub" = "Release Notes on GitHub";

@@ -1,6 +1,5 @@
 import AppKit
 import Carbon
-import ServiceManagement
 import Sparkle
 
 @MainActor
@@ -111,6 +110,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         checkboxWithTitle: "", target: nil, action: nil
     )
     private var isUpdatingLaunchAtLogin = false
+    private var launchAtLoginStatus: LaunchAtLogin.Status = .unavailable
     private var panes: [Pane: NSStackView] = [:]
     private var selectedPane: Pane = .general
     private let onShortcut: (Shortcut) throws -> Void
@@ -312,12 +312,16 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate, NSToolbarDeleg
 
         let identity = SettingsForm.horizontal([icon, SettingsForm.vertical(metadata, spacing: 3)], spacing: 15)
         let header = SettingsForm.row(identity, copyControls, height: 96)
-        let release = SettingsForm.label(L10n.text("Версия 0.1.0"), weight: .semibold)
-        let changes = [
-            L10n.text("Плавающая панель ChatGPT с сохранением сеанса входа."),
-            L10n.text("Настройки размера, положения на экране и горячих клавиш."),
-            L10n.text("Открытие текущего разговора в настольном ChatGPT.")
-        ].map { change -> NSView in
+        var sections: [NSView] = [SettingsForm.group([header]), makeUpdatesSection()]
+        if let appVersion {
+            sections.append(makeReleaseNotesSection(version: appVersion))
+        }
+        return SettingsForm.pane(sections)
+    }
+
+    private func makeReleaseNotesSection(version: String) -> NSStackView {
+        let release = SettingsForm.label(L10n.text("Версия %@", version), weight: .semibold)
+        var changes = L10n.releaseNotes(for: version).map { change -> NSView in
             let bullet = SettingsForm.label("•", size: 12)
             bullet.textColor = .secondaryLabelColor
             bullet.setAccessibilityElement(false)
@@ -327,13 +331,20 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate, NSToolbarDeleg
             row.alignment = .top
             return row
         }
+        if changes.isEmpty {
+            let link = NSButton(title: L10n.text("Описание релиза на GitHub"), target: self, action: #selector(openGitHubRelease))
+            link.bezelStyle = .rounded
+            changes.append(link)
+        }
         let history = SettingsForm.vertical([release] + changes, spacing: 5)
         history.edgeInsets = NSEdgeInsets(top: 12, left: 0, bottom: 13, right: 0)
-        return SettingsForm.pane([
-            SettingsForm.group([header]),
-            makeUpdatesSection(),
-            SettingsForm.section(L10n.text("Что нового"), [SettingsForm.row(history)])
-        ])
+        return SettingsForm.section(L10n.text("Что нового"), [SettingsForm.row(history)])
+    }
+
+    @objc private func openGitHubRelease() {
+        guard let appVersion else { return }
+        let releases = URL(string: "https://github.com/DiegoV71/Companion-Chat/releases/tag")!
+        NSWorkspace.shared.open(releases.appendingPathComponent("v\(appVersion)"))
     }
 
     private func makeUpdatesSection() -> NSStackView {
@@ -868,13 +879,14 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate, NSToolbarDeleg
 
     private func updateLaunchAtLogin() {
         if isUpdatingLaunchAtLogin { return }
-        let status = SMAppService.mainApp.status
-        let needsApproval = status == .requiresApproval
-        launchAtLoginButton.state = status == .enabled || needsApproval ? .on : .off
+        launchAtLoginStatus = LaunchAtLogin.status
+        let needsApproval = launchAtLoginStatus == .requiresApproval
+        launchAtLoginButton.allowsMixedState = needsApproval
+        launchAtLoginButton.state = needsApproval ? .mixed : (launchAtLoginStatus == .enabled ? .on : .off)
         let explanation = L10n.text("Подтвердите автозапуск Companion Chat в Системных настройках.")
         launchAtLoginButton.toolTip = needsApproval ? explanation : nil
         launchAtLoginButton.setAccessibilityHelp(launchAtLoginButton.toolTip)
-        launchAtLoginButton.isEnabled = true
+        launchAtLoginButton.isEnabled = launchAtLoginStatus != .unavailable
         let resize = loginNote.isHidden == needsApproval
         loginNote.stringValue = L10n.text("Требуется подтверждение") + ". " + explanation
         loginNote.isHidden = !needsApproval
@@ -883,22 +895,15 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate, NSToolbarDeleg
 
     @objc private func changeLaunchAtLogin() {
         guard !isUpdatingLaunchAtLogin else { return }
-        let enabled = launchAtLoginButton.state == .on
+        let enabled = launchAtLoginStatus != .requiresApproval && launchAtLoginButton.state == .on
         isUpdatingLaunchAtLogin = true
         launchAtLoginButton.isEnabled = false
 
         Task { [weak self] in
             guard let self else { return }
-            let service = SMAppService.mainApp
             var failure: Error?
             do {
-                if enabled {
-                    if service.status != .enabled && service.status != .requiresApproval {
-                        try service.register()
-                    }
-                } else if service.status == .enabled || service.status == .requiresApproval {
-                    try await service.unregister()
-                }
+                try await LaunchAtLogin.setEnabled(enabled)
             } catch {
                 failure = error
             }

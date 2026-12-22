@@ -417,11 +417,10 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let menu = NSMenu()
         menu.addItem(makeItem(L10n.text("Показать Companion Chat"), #selector(openChatMode)))
         menu.addItem(.separator())
-        addChatItems(to: menu, includeLinkActions: false)
+        addChatItems(to: menu, includeOpenCommands: false)
         menu.addItem(.separator())
         menu.addItem(makeItem(L10n.text("Настройки…"), #selector(openSettings)))
-        menu.addItem(makeItem(L10n.text("О Companion Chat"), #selector(openAbout)))
-        addUpdateMenu(to: menu)
+        menu.addItem(.separator())
         menu.addItem(makeItem(L10n.text("Выйти и очистить веб-сеанс…"), #selector(confirmClearSession)))
         menu.addItem(makeCommandItem(#selector(quit)))
         statusItem.menu = menu
@@ -485,10 +484,10 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
         refreshNativeChatGPT()
     }
 
-    private func addChatItems(to menu: NSMenu, includeLinkActions: Bool = true) {
+    private func addChatItems(to menu: NSMenu, includeOpenCommands: Bool = true) {
         menu.addItem(makeCommandItem(#selector(newChat)))
-        menu.addItem(makeItem(L10n.text("Открыть Codex"), #selector(openCodex)))
-        if includeLinkActions {
+        if includeOpenCommands {
+            menu.addItem(makeItem(L10n.text("Открыть Codex"), #selector(openCodex)))
             menu.addItem(makeItem(L10n.text("Открыть ссылку…"), #selector(openChatLink)))
             menu.addItem(makeItem(L10n.text("Открыть в браузере"), #selector(openInBrowser)))
         }
