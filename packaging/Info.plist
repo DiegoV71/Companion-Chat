@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>en</string>
+        <string>ru</string>
+        <string>de</string>
+        <string>fr</string>
+        <string>zh-Hans</string>
+    </array>
+    <key>CFBundleDisplayName</key>
+    <string>Companion Chat</string>
+    <key>CFBundleExecutable</key>
+    <string>CompanionChat</string>
+    <key>CFBundleIconFile</key>
+    <string>CompanionChat.icns</string>
+    <key>CFBundleIdentifier</key>
+    <string>ru.diegov.companionchat</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>Companion Chat</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0.0</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeRole</key>
+            <string>Editor</string>
+            <key>CFBundleURLName</key>
+            <string>ru.diegov.companionchat</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>companionchat</string>
+            </array>
+        </dict>
+    </array>
+    <key>CFBundleVersion</key>
+    <string>2</string>
+    <key>CompanionChatAuthor</key>
+    <string>Pavel Kuznetsov</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>13.0</string>
+    <key>NSCameraUsageDescription</key>
+    <string>Companion Chat can use the camera when you choose to share a photo with ChatGPT.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Companion Chat can use the microphone when you start a voice conversation with ChatGPT.</string>
+</dict>
+</plist>

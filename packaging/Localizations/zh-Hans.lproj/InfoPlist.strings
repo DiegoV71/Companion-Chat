@@ -1,0 +1,2 @@
+"NSCameraUsageDescription" = "当你选择与 ChatGPT 分享照片时，Companion Chat 可以使用摄像头。";
+"NSMicrophoneUsageDescription" = "当你开始与 ChatGPT 语音对话时，Companion Chat 可以使用麦克风。";

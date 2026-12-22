@@ -1,0 +1,178 @@
+name: Build Companion Chat
+
+on:
+  pull_request:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v[0-9]*'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event_name != 'push' || !github.event.deleted
+    runs-on: macos-26
+    timeout-minutes: 15
+    outputs:
+      artifact_name: ${{ steps.version.outputs.artifact_name }}
+      basename: ${{ steps.version.outputs.basename }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check release version
+        id: version
+        shell: bash
+        run: |
+          version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' packaging/Info.plist)"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Expected a numeric major.minor.patch app version"
+            exit 1
+          fi
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match app version $version"
+            exit 1
+          fi
+          printf 'basename=Companion-Chat-%s-macos-universal\n' "$version" >> "$GITHUB_OUTPUT"
+          printf 'artifact_name=Companion-Chat-macos-universal-%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Validate OpenSpec
+        env:
+          OPENSPEC_TELEMETRY: '0'
+        run: |
+          npm install --global pnpm@11.25.0
+          pnpm dlx @fission-ai/openspec@2.4.1 validate companion-chat --type spec --strict --no-interactive
+
+      - name: Build macOS application
+        run: scripts/build-app.sh
+
+      - name: Package macOS release files
+        run: scripts/package-release.sh
+
+      - name: Verify release files
+        shell: bash
+        working-directory: .build/release
+        env:
+          RELEASE_BASENAME: ${{ steps.version.outputs.basename }}
+        run: |
+          for extension in zip zip.sha pkg dmg; do
+            test -s "$RELEASE_BASENAME.$extension"
+          done
+          checksum="$(shasum -a 256 "$RELEASE_BASENAME.zip")"
+          if [[ "$(cat "$RELEASE_BASENAME.zip.sha")" != "$checksum" ]]; then
+            echo "::error::The ZIP checksum file does not match the archive"
+            exit 1
+          fi
+
+      - name: Upload release files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.version.outputs.artifact_name }}
+          path: |
+            .build/release/${{ steps.version.outputs.basename }}.zip
+            .build/release/${{ steps.version.outputs.basename }}.zip.sha
+            .build/release/${{ steps.version.outputs.basename }}.pkg
+            .build/release/${{ steps.version.outputs.basename }}.dmg
+          include-hidden-files: true
+          if-no-files-found: error
+
+  draft-release:
+    if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: companion-chat-draft-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - name: Download release files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.build.outputs.artifact_name }}
+          path: release-assets
+
+      - name: Create or complete a draft release
+        shell: bash
+        working-directory: release-assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_BASENAME: ${{ needs.build.outputs.basename }}
+        run: |
+          zip="$RELEASE_BASENAME.zip"
+          files=("$zip" "$zip.sha" "$RELEASE_BASENAME.pkg" "$RELEASE_BASENAME.dmg")
+          for file in "${files[@]}"; do
+            test -f "$file" && test -s "$file" && test ! -L "$file" || exit 1
+          done
+          test "$(find . -mindepth 1 | wc -l)" -eq "${#files[@]}"
+          checksum="$(sha256sum "$zip")"
+          test "$(cat "$zip.sha")" = "$checksum"
+
+          expected_names="$(printf '%s\n' "${files[@]}" | jq -Rsc 'split("\n")[:-1] | sort')"
+          releases="repos/$GITHUB_REPOSITORY/releases"
+          find_release() {
+            gh api --paginate --slurp "$releases" | jq -c --arg tag "$GITHUB_REF_NAME" '
+              [.[][] | select(.tag_name == $tag)]
+              | if length > 1 then error("Multiple releases match this tag") else .[0] end
+            '
+          }
+
+          release="$(find_release)"
+          if [[ "$release" == null ]]; then
+            gh release create --repo "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" \
+              --draft --verify-tag --title "Companion Chat ${GITHUB_REF_NAME#v}" --generate-notes
+            release="$(find_release)"
+          fi
+          if jq -e '.draft == false' <<< "$release" >/dev/null; then
+            echo "Release $GITHUB_REF_NAME is already published"
+            exit 0
+          fi
+          jq -e '.draft == true' <<< "$release" >/dev/null
+          release_id="$(jq -er '.id | numbers' <<< "$release")"
+          jq -e --argjson names "$expected_names" '
+            all(.assets[]; .name as $name | ($names | index($name)) != null)
+            and all(.assets[]; .state == "uploaded")
+          ' <<< "$release" >/dev/null
+
+          asset_exists() {
+            jq -e --arg name "$1" 'any(.assets[]; .name == $name)' <<< "$release" >/dev/null
+          }
+
+          # A rebuild can change the ZIP bytes without changing the app version.
+          # If the draft already has a ZIP, its digest is authoritative.
+          if asset_exists "$zip"; then
+            digest="$(jq -er --arg name "$zip" '.assets[] | select(.name == $name) | .digest' <<< "$release")"
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            printf '%s  %s\n' "${digest#sha256:}" "$zip" > "$zip.sha"
+          fi
+          if asset_exists "$zip.sha"; then
+            digest="$(sha256sum "$zip.sha" | cut -d ' ' -f 1)"
+            jq -e --arg name "$zip.sha" --arg digest "sha256:$digest" '
+              any(.assets[]; .name == $name and .digest == $digest)
+            ' <<< "$release" >/dev/null
+          fi
+
+          for file in "${files[@]}"; do
+            if asset_exists "$file"; then
+              continue
+            fi
+            gh api "$releases/$release_id" | jq -e '.draft == true' >/dev/null
+            gh api --method POST -H 'Content-Type: application/octet-stream' --input "$file" \
+              "https://uploads.github.com/$releases/$release_id/assets?name=$file" >/dev/null
+          done
+
+          gh api "$releases/$release_id" | jq -e --argjson names "$expected_names" '
+            .draft == true and ([.assets[].name] | sort) == $names
+            and all(.assets[]; .state == "uploaded")
+          ' >/dev/null
