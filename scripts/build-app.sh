@@ -3,6 +3,7 @@ set -euo pipefail
 
 project_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd -- "$project_root"
+source "$project_root/scripts/app-bundle.sh"
 
 configuration="${1:-release}"
 if [[ $# -gt 1 || ( "$configuration" != release && "$configuration" != debug ) ]]; then
@@ -31,9 +32,10 @@ mkdir -p -- "$staged_bundle/Contents/MacOS"
     "$project_root/packaging/Brand/CompanionChatMenu@2x.png" \
     "$staged_bundle/Contents/Resources"
 
+embed_sparkle "$binary_directory" "$staged_bundle" "$project_root/.build/artifacts/sparkle/Sparkle"
 /usr/bin/plutil -lint "$staged_bundle/Contents/Info.plist" >&2
 /usr/bin/codesign --force --sign - "$staged_bundle"
-/usr/bin/codesign --verify --strict "$staged_bundle"
+/usr/bin/codesign --verify --deep --strict "$staged_bundle"
 
 previous_bundle="$staging_directory/previous.app"
 if [[ -e "$bundle_path" || -L "$bundle_path" ]]; then

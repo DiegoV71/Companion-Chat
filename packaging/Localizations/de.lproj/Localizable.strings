@@ -209,3 +209,8 @@
 "Тёмная" = "Dunkel";
 "Отступ по горизонтали" = "Horizontaler Abstand";
 "Отступ по вертикали" = "Vertikaler Abstand";
+"Обновления" = "Updates";
+"Проверить обновления…" = "Nach Updates suchen …";
+"Проверять автоматически" = "Automatisch suchen";
+"Устанавливать автоматически" = "Automatisch installieren";
+"Обновления недоступны в этой сборке." = "Updates sind in dieser Version nicht verfügbar.";

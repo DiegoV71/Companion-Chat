@@ -28,10 +28,14 @@ Teste in der erstellten App beide globalen Tastaturkurzbefehle, den Wechsel von 
 
 ## Ein Release auf GitHub veröffentlichen
 
-In CI ermittelt GitVersion die Version aus dem vollständigen Git-Verlauf und den Tags. Der Workflow schreibt die Version vor dem Build in `Info.plist`. Die lokale Paketierung verwendet die Version aus `Info.plist`.
+In CI ermittelt GitVersion die Version aus dem Git-Verlauf und den Tags. GitHub Actions übernimmt die Buildnummer aus dem Workflowlauf. Pushe den passenden Tag `vX.Y.Z` oder starte **Build Companion Chat** auf `main` mit aktiviertem `publish_release` und leerem `release_tag`. Der Workflow veröffentlicht das stabile Release, sobald die vier Build-Dateien und die signierte Datei `appcast.xml` hochgeladen sind. Die App ruft diese Datei aus dem neuesten stabilen Release ab. CI ergänzt die von GitHub generierten Versionshinweise um eine Liste der Commits seit dem vorherigen stabilen Tag.
 
-Starte zur Veröffentlichung **Build Companion Chat** auf `main` mit aktiviertem `publish_release`. Sobald der Workflow die vier Dateien geprüft hat, erstellt er den Tag `vX.Y.Z` für den gebauten Commit und veröffentlicht das Release mit diesen Dateien. Auch ein Push mit einem gültigen Tag für eine stabile Version veröffentlicht ein Release. CI ergänzt die von GitHub generierten Versionshinweise um eine Liste der Commits seit dem vorherigen stabilen Tag.
+Bei Pushes nach `main`, Pull Requests und manuellen Läufen ohne `publish_release` werden die vier Dateien als GitHub-Actions-Artefakt gespeichert. Bei einem manuellen Build kannst du zwischen `macos-26-intel` (Standard) und `macos-26` wählen. Gib einen vorhandenen Tag in `release_tag` ein, um den Commit dieses Tags zu bauen.
 
-Bei Pushes nach `main`, bei Pull Requests und bei manuellen Läufen mit deaktiviertem `publish_release` werden die Dateien nur als GitHub-Actions-Artefakt gespeichert. Bei einem manuellen Build kannst du zwischen `macos-26-intel` (Standard) und `macos-26` wählen. Gib einen vorhandenen Tag wie `v1.0.0` in `release_tag` ein, um den Commit dieses Tags zu bauen.
+## Updates signieren und prüfen
 
-Die App ist ad hoc signiert. Das PKG hat keine Developer-ID-Signatur, und die Dateien sind nicht notarisiert.
+Erzeuge mit `generate_keys` aus Sparkle 2.11 ein EdDSA-Schlüsselpaar und exportiere den privaten Schlüssel mit `generate_keys -x <private-key-file>` in eine geschützte Datei. Hinterlege den öffentlichen Schlüssel in der GitHub-Actions-Repositoryvariablen `SPARKLE_PUBLIC_ED_KEY` und den exportierten Base64-Text im Secret `SPARKLE_PRIVATE_ED_KEY`. Verwende dasselbe Schlüsselpaar für weitere Releases und bewahre eine sichere Kopie auf. [Sparkle-Dokumentation](https://sparkle-project.org/documentation/)
+
+Übergib für die lokale Paketierung mit Updatefunktion `SPARKLE_PUBLIC_ED_KEY` und `SPARKLE_PRIVATE_ED_KEY` an `scripts/package-release.sh`. Ohne öffentlichen Schlüssel ist die Updatefunktion deaktiviert. Die App ist ad hoc signiert. Sparkle-Updates erhalten eine separate EdDSA-Signatur. Das PKG hat keine Developer-ID-Signatur, und die Dateien sind nicht notarisiert.
+
+Installiere das erste Release mit Sparkle von Hand, wenn deine aktuelle Version keine Updatefunktion enthält. Öffne in einer älteren Version mit Sparkle **Einstellungen → Über → Updates** und klicke auf **Nach Updates suchen …**. Dort kannst du auch die automatische Suche und Installation ein- oder ausschalten. Prüfe, ob das im Hintergrund geladene Update beim Beenden installiert wird und ob Einstellungen und die ChatGPT-Sitzung nach dem Neustart erhalten bleiben.

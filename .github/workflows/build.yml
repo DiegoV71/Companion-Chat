@@ -118,7 +118,25 @@ jobs:
         run: scripts/build-app.sh
 
       - name: Package macOS release files
+        if: >-
+          !(github.event_name == 'workflow_dispatch' && inputs.publish_release)
+          && !(github.event_name == 'push' && github.ref_type == 'tag')
         run: scripts/package-release.sh
+
+      - name: Package and sign macOS update
+        if: >-
+          (github.event_name == 'workflow_dispatch' && inputs.publish_release)
+          || (github.event_name == 'push' && github.ref_type == 'tag')
+        env:
+          SPARKLE_PUBLIC_ED_KEY: ${{ vars.SPARKLE_PUBLIC_ED_KEY }}
+          SPARKLE_PRIVATE_ED_KEY: ${{ secrets.SPARKLE_PRIVATE_ED_KEY }}
+        run: |
+          if [[ -z "$SPARKLE_PUBLIC_ED_KEY" || -z "$SPARKLE_PRIVATE_ED_KEY" ]]; then
+            echo "::error::Set the SPARKLE_PUBLIC_ED_KEY repository variable and SPARKLE_PRIVATE_ED_KEY secret before building a release"
+            exit 1
+          fi
+          scripts/package-release.sh
+          test -s .build/release/appcast.xml
 
       - name: Verify release files
         shell: bash
@@ -144,6 +162,7 @@ jobs:
             .build/release/${{ steps.version.outputs.basename }}.zip.sha
             .build/release/${{ steps.version.outputs.basename }}.pkg
             .build/release/${{ steps.version.outputs.basename }}.dmg
+            .build/release/appcast.xml
           include-hidden-files: true
           if-no-files-found: error
 
@@ -183,13 +202,23 @@ jobs:
           SOURCE_SHA: ${{ needs.build.outputs.source_sha }}
         run: |
           zip="$RELEASE_BASENAME.zip"
-          files=("$zip" "$zip.sha" "$RELEASE_BASENAME.pkg" "$RELEASE_BASENAME.dmg")
+          appcast=appcast.xml
+          files=("$zip" "$zip.sha" "$RELEASE_BASENAME.pkg" "$RELEASE_BASENAME.dmg" "$appcast")
           for file in "${files[@]}"; do
             test -f "$file" && test -s "$file" && test ! -L "$file" || exit 1
           done
           test "$(find . -mindepth 1 | wc -l)" -eq "${#files[@]}"
           checksum="$(sha256sum "$zip")"
           test "$(cat "$zip.sha")" = "$checksum"
+
+          appcast_digest() {
+            sed -nE 's/^[[:space:]]*<!-- zip-sha256: ([0-9a-f]{64}) -->[[:space:]]*$/\1/p' "$1"
+          }
+
+          if [[ "$(appcast_digest "$appcast")" != "${checksum%% *}" ]]; then
+            echo "::error::The update feed does not match the ZIP"
+            exit 1
+          fi
 
           expected_names="$(printf '%s\n' "${files[@]}" | jq -Rsc 'split("\n")[:-1] | sort')"
           tag_ref="refs/tags/$RELEASE_TAG"
@@ -222,9 +251,9 @@ jobs:
               --notes-file "$notes_file" --generate-notes
           fi
 
-          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets,body,url \
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets,body,url \
             | jq -er --argjson names "$expected_names" '
-                select((.isDraft | not) and ([.assets[].name] | sort) == $names
+                select((.isDraft | not) and (.isPrerelease | not) and ([.assets[].name] | sort) == $names
                   and (.body | contains("## Commits"))
                   and all(.assets[]; .state == "uploaded"))
                 | .url

@@ -8,7 +8,15 @@ let package = Package(
     products: [
         .executable(name: "CompanionChat", targets: ["CompanionChat"]),
     ],
+    dependencies: [
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.11.0"),
+    ],
     targets: [
-        .executableTarget(name: "CompanionChat", path: "src/CompanionChat"),
+        .executableTarget(
+            name: "CompanionChat",
+            dependencies: [.product(name: "Sparkle", package: "Sparkle")],
+            path: "src/CompanionChat",
+            linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]
+        ),
     ]
 )

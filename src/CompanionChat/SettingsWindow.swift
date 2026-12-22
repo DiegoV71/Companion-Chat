@@ -1,6 +1,7 @@
 import AppKit
 import Carbon
 import ServiceManagement
+import Sparkle
 
 @MainActor
 final class SettingsWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSTextFieldDelegate {
@@ -78,6 +79,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate, NSToolbarDeleg
     private var workspaceObserver: NSObjectProtocol?
     private var isLayingOut = false
     private let defaults: UserDefaults
+    private let updaterController: SPUStandardUpdaterController?
     private let onPlacementChange: (WindowPlacementSettings) -> Void
     private let onRememberCurrentSize: () -> Void
     private let onControlsPlacementChange: (PanelControlsPlacement) -> Void
@@ -128,6 +130,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate, NSToolbarDeleg
 
     init(
         defaults: UserDefaults,
+        updaterController: SPUStandardUpdaterController?,
         placement: WindowPlacementSettings,
         displays: [WindowDisplay],
         onPlacementChange: @escaping (WindowPlacementSettings) -> Void,
@@ -143,6 +146,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         onLanguageChange: @escaping (AppLanguage) -> Void = { _ in }
     ) {
         self.defaults = defaults
+        self.updaterController = updaterController
         self.placement = placement
         self.onPlacementChange = onPlacementChange
         self.onRememberCurrentSize = onRememberCurrentSize
@@ -327,8 +331,37 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         history.edgeInsets = NSEdgeInsets(top: 12, left: 0, bottom: 13, right: 0)
         return SettingsForm.pane([
             SettingsForm.group([header]),
+            makeUpdatesSection(),
             SettingsForm.section(L10n.text("Что нового"), [SettingsForm.row(history)])
         ])
+    }
+
+    private func makeUpdatesSection() -> NSStackView {
+        let title = L10n.text("Обновления")
+        guard let updaterController else {
+            let note = SettingsForm.note(L10n.text("Обновления недоступны в этой сборке."))
+            return SettingsForm.section(title, [SettingsForm.row(note, height: 40)])
+        }
+
+        let updater = updaterController.updater
+        let check = NSButton(title: L10n.text("Проверить обновления…"), target: updaterController,
+                             action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)))
+        check.bezelStyle = .rounded
+        check.bind(.enabled, to: updater, withKeyPath: #keyPath(SPUUpdater.canCheckForUpdates))
+
+        let checkAutomatically = NSButton(checkboxWithTitle: L10n.text("Проверять автоматически"), target: nil, action: nil)
+        checkAutomatically.bind(.value, to: updater, withKeyPath: #keyPath(SPUUpdater.automaticallyChecksForUpdates))
+
+        let installAutomatically = NSButton(checkboxWithTitle: L10n.text("Устанавливать автоматически"), target: nil, action: nil)
+        installAutomatically.bind(.value, to: updater, withKeyPath: #keyPath(SPUUpdater.automaticallyDownloadsUpdates))
+        installAutomatically.bind(.enabled, to: updater, withKeyPath: #keyPath(SPUUpdater.allowsAutomaticUpdates))
+
+        let controls = SettingsForm.vertical([
+            SettingsForm.row(checkAutomatically, check, height: 24),
+            installAutomatically,
+        ], spacing: 3)
+        controls.edgeInsets = NSEdgeInsets(top: 8, left: 0, bottom: 8, right: 0)
+        return SettingsForm.section(title, [SettingsForm.row(controls)])
     }
 
     @objc private func copyAppVersion() {

@@ -209,3 +209,8 @@
 "Тёмная" = "Sombre";
 "Отступ по горизонтали" = "Marge horizontale";
 "Отступ по вертикали" = "Marge verticale";
+"Обновления" = "Mises à jour";
+"Проверить обновления…" = "Rechercher des mises à jour…";
+"Проверять автоматически" = "Rechercher automatiquement";
+"Устанавливать автоматически" = "Installer automatiquement";
+"Обновления недоступны в этой сборке." = "Les mises à jour sont indisponibles dans cette version.";

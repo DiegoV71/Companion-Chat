@@ -1,5 +1,6 @@
 import AppKit
 import Carbon
+import Sparkle
 
 @main
 @MainActor
@@ -27,6 +28,7 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     private let appInstance: AppInstance
     private let defaults = UserDefaults.standard
+    private var updaterController: SPUStandardUpdaterController?
     private let regularChat = ChatWebView()
     private var codexChat: ChatWebView?
     private var mode: Mode = .chat
@@ -164,6 +166,9 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
         if let data = defaults.data(forKey: "codexShortcut"),
            let saved = try? JSONDecoder().decode(Shortcut.self, from: data) {
             codexShortcut = saved
+        }
+        if Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") != nil {
+            updaterController = SPUStandardUpdaterController(updaterDelegate: nil, userDriverDelegate: nil)
         }
         configureMenus()
         do {
@@ -377,6 +382,7 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let app = NSMenuItem()
         let appMenu = NSMenu(title: "Companion Chat")
         appMenu.addItem(makeItem(L10n.text("О Companion Chat"), #selector(openAbout)))
+        addUpdateMenu(to: appMenu)
         appMenu.addItem(.separator())
         appMenu.addItem(makeItem(L10n.text("Настройки…"), #selector(openSettings)))
         appMenu.addItem(makeItem(L10n.text("Сочетания клавиш…"), #selector(openShortcutSettings)))
@@ -414,11 +420,39 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
         addChatItems(to: menu, includeLinkActions: false)
         menu.addItem(.separator())
         menu.addItem(makeItem(L10n.text("Настройки…"), #selector(openSettings)))
+        menu.addItem(makeItem(L10n.text("О Companion Chat"), #selector(openAbout)))
+        addUpdateMenu(to: menu)
         menu.addItem(makeItem(L10n.text("Выйти и очистить веб-сеанс…"), #selector(confirmClearSession)))
         menu.addItem(makeCommandItem(#selector(quit)))
         statusItem.menu = menu
         self.statusItem = statusItem
         updateRailShortcutHints()
+    }
+
+    private func addUpdateMenu(to menu: NSMenu) {
+        guard let updaterController else { return }
+        let title = L10n.text("Обновления")
+        let submenu = NSMenu(title: title)
+        let check = NSMenuItem(title: L10n.text("Проверить обновления…"),
+                               action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)), keyEquivalent: "")
+        check.target = updaterController
+        submenu.addItem(check)
+        submenu.addItem(.separator())
+        submenu.addItem(makeItem(L10n.text("Проверять автоматически"), #selector(toggleAutomaticUpdateChecks)))
+        submenu.addItem(makeItem(L10n.text("Устанавливать автоматически"), #selector(toggleAutomaticUpdates)))
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.submenu = submenu
+        menu.addItem(item)
+    }
+
+    @objc private func toggleAutomaticUpdateChecks() {
+        guard let updater = updaterController?.updater else { return }
+        updater.automaticallyChecksForUpdates.toggle()
+    }
+
+    @objc private func toggleAutomaticUpdates() {
+        guard let updater = updaterController?.updater, updater.automaticallyChecksForUpdates else { return }
+        updater.automaticallyDownloadsUpdates.toggle()
     }
 
     private func updateRailShortcutHints() {
@@ -490,6 +524,14 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
+        case #selector(toggleAutomaticUpdateChecks):
+            guard let updater = updaterController?.updater else { return false }
+            item.state = updater.automaticallyChecksForUpdates ? .on : .off
+            return true
+        case #selector(toggleAutomaticUpdates):
+            guard let updater = updaterController?.updater else { return false }
+            item.state = updater.automaticallyDownloadsUpdates ? .on : .off
+            return updater.automaticallyChecksForUpdates && updater.allowsAutomaticUpdates
         case #selector(openInBrowser): return !isClearingSession && chat.conversationURL != nil
         case #selector(openChatMode), #selector(openCodex):
             item.state = (item.action == #selector(openChatMode) ? mode == .chat : mode == .codex) ? .on : .off
@@ -948,6 +990,7 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
         if settings == nil {
             settings = SettingsWindow(
                 defaults: defaults,
+                updaterController: updaterController,
                 placement: placement.settings,
                 displays: placement.displays,
                 onPlacementChange: { [weak self] updated in self?.updateWindowPlacement(updated) },

@@ -209,3 +209,8 @@
 "Тёмная" = "Dark";
 "Отступ по горизонтали" = "Horizontal inset";
 "Отступ по вертикали" = "Vertical inset";
+"Обновления" = "Updates";
+"Проверить обновления…" = "Check for Updates…";
+"Проверять автоматически" = "Check Automatically";
+"Устанавливать автоматически" = "Install Automatically";
+"Обновления недоступны в этой сборке." = "Updates are unavailable in this build.";
