@@ -4,7 +4,7 @@
 
 **ChatGPT Classic 的随身聊天窗口回来了**
 
-[Русский](../../../README.md) · [English](../en/README.md) · [Deutsch](../de/README.md) · [Français](../fr/README.md) · **简体中文**
+[English](../../../README.md) · [Русский](../ru/README.md) · [Deutsch](../de/README.md) · [Français](../fr/README.md) · **简体中文**
 
 在 Mac 上使用任何应用时，按下 `⌥Space` 就能打开 ChatGPT 并直接输入。聊天面板会浮在当前工作窗口上方。面板处于活动状态时，再按一次即可隐藏面板，并将焦点交还给之前的应用。
 

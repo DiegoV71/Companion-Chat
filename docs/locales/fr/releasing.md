@@ -1,6 +1,6 @@
 # Préparer une publication de Companion Chat
 
-[Русский](../../releasing.md) · [English](../en/releasing.md) · [Deutsch](../de/releasing.md) · **Français** · [简体中文](../zh-Hans/releasing.md)
+[English](../../releasing.md) · [Русский](../ru/releasing.md) · [Deutsch](../de/releasing.md) · **Français** · [简体中文](../zh-Hans/releasing.md)
 
 ## Compiler et vérifier
 
@@ -28,6 +28,8 @@ Dans l’app compilée, testez les deux raccourcis globaux, le changement de th�
 
 ## Préparer un brouillon sur GitHub
 
-Pour les pull requests et les exécutions manuelles, le workflow assemble les quatre fichiers et les enregistre dans un artefact GitHub Actions. L’envoi d’un tag de version, par exemple `v1.0.0`, crée ou met à jour un brouillon de release. Le tag doit correspondre à la version indiquée dans `Info.plist`.
+Lors d’un envoi sur `main`, d’une pull request ou d’une exécution manuelle, le workflow assemble les quatre fichiers et les enregistre dans un artefact GitHub Actions. L’envoi d’un tag de version, par exemple `v1.0.0`, crée ou met à jour un brouillon de release. Le tag doit correspondre à la version indiquée dans `Info.plist`.
+
+Pour une exécution manuelle, choisissez la branche `main`. Le runner par défaut est `macos-26-intel`. Vous pouvez sélectionner `macos-26` lors du lancement manuel. Si vous indiquez un tag existant, comme `v1.0.0`, dans le champ facultatif `release_tag`, le workflow compile le commit associé à ce tag.
 
 Vérifiez le brouillon et les notes de version avant la publication. L’application porte une signature ad hoc. Le PKG est dépourvu de signature Developer ID, et les fichiers ne sont pas notariés.

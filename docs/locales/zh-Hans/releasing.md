@@ -1,6 +1,6 @@
 # 准备发布 Companion Chat
 
-[Русский](../../releasing.md) · [English](../en/releasing.md) · [Deutsch](../de/releasing.md) · [Français](../fr/releasing.md) · **简体中文**
+[English](../../releasing.md) · [Русский](../ru/releasing.md) · [Deutsch](../de/releasing.md) · [Français](../fr/releasing.md) · **简体中文**
 
 ## 构建与验证
 
@@ -28,6 +28,8 @@ shasum -a 256 -c Companion-Chat-1.0.0-macos-universal.zip.sha
 
 ## 在 GitHub 上准备发布草稿
 
-发起拉取请求或手动运行工作流时，GitHub Actions 会构建并保存这四个文件。推送版本标签（例如 `v1.0.0`）后，工作流还会创建或更新发布草稿。标签版本必须与 `Info.plist` 一致。
+向 `main` 推送、发起拉取请求或手动运行工作流时，GitHub Actions 会构建并保存这四个文件。推送版本标签（例如 `v1.0.0`）后，工作流还会创建或更新发布草稿。标签版本必须与 `Info.plist` 一致。
+
+手动运行时请选择 `main` 分支。默认运行器为 `macos-26-intel`，手动运行时也可以选择 `macos-26`。可在 `release_tag` 中填入已有标签，例如 `v1.0.0`，以构建该标签所指向的提交。
 
 公开发布前，请核对草稿和版本说明。应用采用临时签名（ad hoc）。PKG 没有 Developer ID 签名，构建产物也未经 Apple 公证。

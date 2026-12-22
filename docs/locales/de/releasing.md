@@ -1,6 +1,6 @@
 # Ein Release von Companion Chat vorbereiten
 
-[Русский](../../releasing.md) · [English](../en/releasing.md) · **Deutsch** · [Français](../fr/releasing.md) · [简体中文](../zh-Hans/releasing.md)
+[English](../../releasing.md) · [Русский](../ru/releasing.md) · **Deutsch** · [Français](../fr/releasing.md) · [简体中文](../zh-Hans/releasing.md)
 
 ## Build erstellen und prüfen
 
@@ -28,6 +28,8 @@ Teste in der erstellten App beide globalen Tastaturkurzbefehle, den Wechsel von 
 
 ## Einen Release-Entwurf auf GitHub erstellen
 
-Bei Pull Requests und manuell gestarteten Workflow-Läufen werden alle vier Dateien erstellt und als GitHub-Actions-Artefakt gespeichert. Wenn du einen Versions-Tag wie `v1.0.0` pushst, erstellt oder aktualisiert der Workflow zusätzlich einen Release-Entwurf. Der Tag muss mit der Version in `Info.plist` übereinstimmen.
+Bei Pushes nach `main`, bei Pull Requests und bei manuellen Workflow-Läufen werden alle vier Dateien erstellt und als GitHub-Actions-Artefakt gespeichert. Wenn du einen Versions-Tag wie `v1.0.0` pushst, erstellt oder aktualisiert der Workflow zusätzlich einen Release-Entwurf. Der Tag muss mit der Version in `Info.plist` übereinstimmen.
+
+Wähle für einen manuellen Lauf den Branch `main`. Standardmäßig läuft der Workflow auf `macos-26-intel`. Beim manuellen Start kannst du `macos-26` auswählen. Gib optional einen vorhandenen Tag wie `v1.0.0` in `release_tag` ein, um den Commit dieses Tags zu bauen.
 
 Prüfe den Entwurf und die Versionshinweise vor der Veröffentlichung. Die App ist ad hoc signiert. Das PKG hat keine Developer-ID-Signatur, und die Dateien sind nicht notarisiert.

@@ -4,7 +4,7 @@
 
 **Das Begleitfenster von ChatGPT Classic ist zurück**
 
-[Русский](../../../README.md) · [English](../en/README.md) · **Deutsch** · [Français](../fr/README.md) · [简体中文](../zh-Hans/README.md)
+[English](../../../README.md) · [Русский](../ru/README.md) · **Deutsch** · [Français](../fr/README.md) · [简体中文](../zh-Hans/README.md)
 
 Drücke in einer beliebigen Mac-App `⌥Space`, um ChatGPT zu öffnen und direkt loszuschreiben. Das Chatfenster bleibt über deiner aktuellen App sichtbar. Drückst du das Kürzel bei aktivem Chatfenster erneut, wird es ausgeblendet und der Fokus kehrt zur vorherigen App zurück.
 

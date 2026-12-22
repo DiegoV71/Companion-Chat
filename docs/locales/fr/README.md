@@ -4,7 +4,7 @@
 
 **Le chat compagnon de ChatGPT Classic est de retour**
 
-[Русский](../../../README.md) · [English](../en/README.md) · [Deutsch](../de/README.md) · **Français** · [简体中文](../zh-Hans/README.md)
+[English](../../../README.md) · [Русский](../ru/README.md) · [Deutsch](../de/README.md) · **Français** · [简体中文](../zh-Hans/README.md)
 
 Depuis n’importe quelle app sur votre Mac, appuyez sur `⌥Space` pour ouvrir ChatGPT et commencer à écrire. La fenêtre reste au-dessus de l’app que vous utilisez. Appuyez à nouveau sur le raccourci lorsque la fenêtre est active pour la masquer et rendre le focus à l’app précédente.
 

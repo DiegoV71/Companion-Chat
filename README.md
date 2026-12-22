@@ -2,52 +2,52 @@
 
 # Companion Chat
 
-**Чат-компаньон из ChatGPT Classic вернулся**
+**The ChatGPT Classic companion chat is back**
 
-**Русский** · [English](docs/locales/en/README.md) · [Deutsch](docs/locales/de/README.md) · [Français](docs/locales/fr/README.md) · [简体中文](docs/locales/zh-Hans/README.md)
+**English** · [Русский](docs/locales/ru/README.md) · [Deutsch](docs/locales/de/README.md) · [Français](docs/locales/fr/README.md) · [简体中文](docs/locales/zh-Hans/README.md)
 
-Нажмите `⌥Space` в любом приложении Mac, чтобы открыть ChatGPT и сразу начать печатать. Панель остаётся поверх рабочего окна. Повторное нажатие в активной панели скрывает её и возвращает фокус предыдущему приложению.
+Press `⌥Space` from any app on your Mac to bring up ChatGPT and start typing. The panel floats above your work. Press the shortcut again while the panel is active to hide it and return focus to your previous app.
 
-## Быстрый старт
+## Quick start
 
-Откройте Companion Chat и войдите в свой аккаунт в панели. После входа чат доступен по сочетанию клавиш или через значок Companion Chat в строке меню macOS.
+Open Companion Chat and sign in from the panel. Then open the chat with your shortcut or from the Companion Chat icon in the macOS menu bar.
 
-| По умолчанию | Действие |
+| Default shortcut | Action |
 | --- | --- |
-| `⌥Space` | Вызвать ChatGPT |
-| `⌥⇧Space` | Вызвать веб-Codex |
+| `⌥Space` | Open ChatGPT |
+| `⌥⇧Space` | Open Codex on the web |
 
-Для ChatGPT и Codex сохраняются свои открытые страницы и общий сеанс входа. Сочетания меняются в настройках.
+ChatGPT and Codex keep separate open pages and share a sign-in session. You can change both shortcuts in Settings.
 
-## Возможности
+## Features
 
-- Панель открывается на выбранном дисплее или на экране с курсором. Можно настроить размер, положение и запоминать их после ручного изменения.
-- Положение панели кнопок, эффект появления и длительность скрытия настраиваются отдельно. Оформление можно оставить системным или выбрать светлую либо тёмную тему.
-- Интерфейс доступен на русском, английском, немецком, французском и упрощённом китайском. При выборе системного режима используется подходящий язык macOS.
+- Open the panel on a selected display or on the display with your pointer. Set its size and position, and save manual changes.
+- Choose where the button bar sits and adjust the window animation. Match macOS appearance or choose Light or Dark.
+- Use the interface in Russian, English, German, French, or Simplified Chinese. System Language picks a supported language from your macOS preferences.
 
-<img src="docs/media/settings-window-dark.png" width="680" alt="Раздел «Окно» в настройках Companion Chat. Размещение, размер, анимация и чат в тёмной теме.">
+<img src="docs/media/settings-window-dark-en.png" width="680" alt="Window settings for placement, size, animation, and chat in Dark appearance.">
 
-## Установка и сборка
+## Install or build
 
-Требуется macOS 13 или новее. Универсальная сборка содержит исполняемый код для Apple Silicon и Intel.
+Requires macOS 13 or later. The universal build runs on Apple silicon and Intel Macs.
 
-В разделе [Releases](https://github.com/DiegoV71/Companion-Chat/releases) выберите ZIP, PKG или DMG. Распакуйте ZIP или откройте DMG, затем переместите `Companion Chat.app` в папку «Программы». PKG установит приложение в `/Applications`.
+In [Releases](https://github.com/DiegoV71/Companion-Chat/releases), choose the ZIP, PKG, or DMG. Unzip the ZIP or open the DMG, then move `Companion Chat.app` to Applications. The PKG installs the app to `/Applications`.
 
-Для сборки из исходников нужны Xcode или Command Line Tools со Swift 5.9 или новее. Запустите команды из корня репозитория.
+To build from source, use Xcode or Command Line Tools with Swift 5.9 or later. Run these commands from the repository root.
 
 ```bash
 ./scripts/build-app.sh
 open ".build/Companion Chat.app"
 ```
 
-[Сборка универсального архива и подготовка релиза](docs/releasing.md)
+[Build and release instructions](docs/releasing.md)
 
-## Как работает вход
+## How sign-in works
 
-Companion Chat открывает `chatgpt.com` в системном WebKit. Вход происходит на странице ChatGPT, а веб-сеанс хранится в постоянном хранилище WebKit приложения. Для обычной работы достаточно Companion Chat и аккаунта ChatGPT. Команда открытия разговора в настольном ChatGPT использует установленное приложение, если оно доступно.
+Companion Chat opens `chatgpt.com` in macOS WebKit. You sign in on the ChatGPT page, and the app keeps your session in persistent WebKit storage. You can use Companion Chat with your ChatGPT account. The command to open a conversation in desktop ChatGPT uses that app when it is installed.
 
-Доступность функций и способов входа зависит от ChatGPT и выбранного провайдера. Вход с ключом доступа как единственным способом авторизации остаётся непроверенным.
+Feature and sign-in availability depends on ChatGPT and your identity provider. Signing in with a passkey as the only option has yet to be verified.
 
-Companion Chat — независимый проект Павла Кузнецова. ChatGPT и Codex — продукты OpenAI.
+Companion Chat is an independent project by Pavel Kuznetsov. ChatGPT and Codex are OpenAI products.
 
-[Спецификация поведения](openspec/specs/companion-chat/spec.md)
+[Behavior specification](openspec/specs/companion-chat/spec.md)
