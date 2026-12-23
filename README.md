@@ -8,6 +8,8 @@
 
 Press `⌥Space` from any app on your Mac to bring up ChatGPT and start typing. The panel floats above your work. Press the shortcut again while the panel is active to hide it and return focus to your previous app.
 
+<img src="docs/media/chat-window-dark.png" width="400" alt="Companion Chat’s floating ChatGPT window in Dark appearance.">
+
 ## Quick start
 
 Open Companion Chat and sign in from the panel. Then open the chat with your shortcut or from the Companion Chat icon in the macOS menu bar.

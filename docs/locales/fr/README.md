@@ -8,6 +8,8 @@
 
 Depuis n’importe quelle app sur votre Mac, appuyez sur `⌥Space` pour ouvrir ChatGPT et commencer à écrire. La fenêtre reste au-dessus de l’app que vous utilisez. Appuyez à nouveau sur le raccourci lorsque la fenêtre est active pour la masquer et rendre le focus à l’app précédente.
 
+<img src="../../media/chat-window-dark.png" width="400" alt="Fenêtre flottante de ChatGPT dans Companion Chat en thème sombre.">
+
 ## Prise en main
 
 Ouvrez Companion Chat et connectez-vous à votre compte dans la fenêtre. Une fois connecté, accédez à la discussion avec le raccourci clavier ou depuis l’icône de Companion Chat dans la barre des menus de macOS.
