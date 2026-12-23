@@ -8,6 +8,8 @@
 
 在 Mac 上使用任何应用时，按下 `⌥Space` 就能打开 ChatGPT 并直接输入。聊天面板会浮在当前工作窗口上方。面板处于活动状态时，再按一次即可隐藏面板，并将焦点交还给之前的应用。
 
+<img src="../../media/chat-window-dark.png" width="400" alt="Companion Chat 深色外观下的 ChatGPT 悬浮窗口。">
+
 ## 快速开始
 
 打开 Companion Chat，在面板中登录你的账号。登录后，可以用快捷键打开聊天，也可以点击 macOS 菜单栏中的 Companion Chat 图标。

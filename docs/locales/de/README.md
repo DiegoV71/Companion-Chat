@@ -8,6 +8,8 @@
 
 Drücke in einer beliebigen Mac-App `⌥Space`, um ChatGPT zu öffnen und direkt loszuschreiben. Das Chatfenster bleibt über deiner aktuellen App sichtbar. Drückst du das Kürzel bei aktivem Chatfenster erneut, wird es ausgeblendet und der Fokus kehrt zur vorherigen App zurück.
 
+<img src="../../media/chat-window-dark.png" width="400" alt="Schwebendes ChatGPT-Fenster in Companion Chat im dunklen Design.">
+
 ## Schnellstart
 
 Öffne Companion Chat und melde dich im Chatfenster an. Danach erreichst du den Chat per Tastaturkurzbefehl oder über das Symbol von Companion Chat in der macOS-Menüleiste.
