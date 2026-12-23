@@ -1,1 +1,2 @@
 "1.0.4" = "L’option d’ouverture à la connexion affiche et modifie le réglage de macOS.\nLe menu de la barre des menus sépare les réglages de la déconnexion et de la fermeture.\n« Nouveautés » affiche les changements de la version installée.";
+"1.0.5" = "La fenêtre des réglages s’ouvre au niveau standard de macOS afin que la boîte de dialogue de mise à jour puisse s’afficher devant elle.";

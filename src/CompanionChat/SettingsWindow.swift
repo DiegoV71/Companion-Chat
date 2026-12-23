@@ -177,7 +177,6 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         window.title = L10n.text("Настройки Companion Chat")
         window.delegate = self
         window.isReleasedWhenClosed = false
-        window.level = .floating
 
         let toolbar = NSToolbar(identifier: "CompanionChatSettings")
         toolbar.delegate = self
