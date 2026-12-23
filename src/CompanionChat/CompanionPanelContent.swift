@@ -8,23 +8,17 @@ final class CompanionPanelContent: NSView {
     private let rail = DragRail()
     private let actionDivider = NSView()
     private let controls = NSStackView()
-    private let windowControls = NSStackView()
+    private let windowControls: PanelWindowControls
+    private let roleMarker: PanelRoleMarker?
     private let quickActions = NSStackView()
     private let trailingControls = NSStackView()
     private let content = NSStackView()
     private var webView: NSView?
     private var webWidthConstraint: NSLayoutConstraint?
-    private let expandButton: RailButton
-    private let closeButton: RailButton
+    private var loadingOverlayConstraints: [NSLayoutConstraint] = []
     private let newChatButton: RailButton
-    private let openInChatGPTButton: RailButton
-    private let copyConversationLinkButton: RailButton
-    private weak var openInChatGPTTarget: AnyObject?
-    private let openInChatGPTAction: Selector?
-    private weak var openInBrowserTarget: AnyObject?
-    private let openInBrowserAction: Selector?
-    private let browserContextMenu: NSMenu?
     private let switchModeButton: RailButton
+    private let newInstanceButton: RailButton
     private let moreButton: RailButton
     private let moreMenu: NSMenu?
     private var sideConstraints: [NSLayoutConstraint] = []
@@ -32,46 +26,38 @@ final class CompanionPanelContent: NSView {
     private var controlsPlacement: PanelControlsPlacement?
     private var pageBackgroundColor: NSColor?
     private var pageForegroundColor: NSColor?
-    private var expanded = false
-    private var closeShortcut: String?
-    private var expandShortcut: String?
-    private var newChatShortcut: String?
 
     init(
         webView: NSView, noticeBar: NSView,
-        closeTarget: AnyObject?, closeAction: Selector?,
+        closeTarget: AnyObject?, closeAction: Selector?, minimizeAction: Selector? = nil,
         expandTarget: AnyObject?, expandAction: Selector?,
         newChatTarget: AnyObject? = nil, newChatAction: Selector? = nil,
-        openInChatGPTTarget: AnyObject? = nil, openInChatGPTAction: Selector? = nil,
-        openInBrowserTarget: AnyObject? = nil, openInBrowserAction: Selector? = nil,
-        panelActionTarget: AnyObject, copyConversationLinkAction: Selector, switchModeAction: Selector,
+        panelActionTarget: AnyObject, switchModeAction: Selector,
+        newInstanceAction: Selector,
+        instanceNumber: Int? = nil,
+        instanceName: String? = nil,
+        onInstanceNameChange: ((String?) -> Void)? = nil,
         moreMenu: NSMenu? = nil,
         controlsPlacement: PanelControlsPlacement = .side,
         onWindowDrag: ((NSEvent) -> Void)? = nil
     ) {
-        closeButton = Self.makeButton(target: closeTarget, action: closeAction)
-        expandButton = Self.makeButton(target: expandTarget, action: expandAction)
-        newChatButton = Self.makeButton(target: newChatTarget, action: newChatAction)
-        openInChatGPTButton = Self.makeButton(target: openInChatGPTTarget, action: openInChatGPTAction)
-        copyConversationLinkButton = Self.makeButton(target: panelActionTarget, action: copyConversationLinkAction)
-        switchModeButton = Self.makeButton(target: panelActionTarget, action: switchModeAction)
-        self.openInChatGPTTarget = openInChatGPTTarget
-        self.openInChatGPTAction = openInChatGPTAction
-        self.openInBrowserTarget = openInBrowserTarget
-        self.openInBrowserAction = openInBrowserAction
-        if let openInBrowserAction {
-            let menu = NSMenu()
-            let item = NSMenuItem(title: L10n.text("Открыть в браузере"), action: openInBrowserAction, keyEquivalent: "")
-            item.target = openInBrowserTarget
-            menu.addItem(item)
-            browserContextMenu = menu
-        } else {
-            browserContextMenu = nil
+        windowControls = PanelWindowControls(
+            closeTarget: closeTarget, closeAction: closeAction, minimizeAction: minimizeAction ?? closeAction,
+            expandTarget: expandTarget, expandAction: expandAction,
+            closeLabel: instanceNumber.map { L10n.text("Закрыть дополнительное окно %d", $0) }
+                ?? L10n.text("Скрыть окно")
+        )
+        roleMarker = instanceNumber.map {
+            PanelRoleMarker(instanceNumber: $0, name: instanceName, onNameChange: onInstanceNameChange)
         }
+        newChatButton = Self.makeButton(target: newChatTarget, action: newChatAction)
+        switchModeButton = Self.makeButton(target: panelActionTarget, action: switchModeAction)
+        newInstanceButton = Self.makeButton(target: panelActionTarget, action: newInstanceAction)
         moreButton = Self.makeButton(target: nil, action: nil)
         self.moreMenu = moreMenu
         super.init(frame: .zero)
         rail.onWindowDrag = onWindowDrag
+        roleMarker?.editingHost = self
 
         wantsLayer = true
         layer?.cornerRadius = 14
@@ -85,21 +71,18 @@ final class CompanionPanelContent: NSView {
         moreButton.target = self
         moreButton.action = #selector(showMoreMenu(_:))
 
-        windowControls.spacing = 4
-        windowControls.addArrangedSubview(closeButton)
-        windowControls.addArrangedSubview(expandButton)
         quickActions.spacing = 4
         quickActions.addArrangedSubview(newChatButton)
-        quickActions.addArrangedSubview(openInChatGPTButton)
-        quickActions.addArrangedSubview(copyConversationLinkButton)
 
         trailingControls.spacing = 4
+        trailingControls.addArrangedSubview(newInstanceButton)
         trailingControls.addArrangedSubview(switchModeButton)
         trailingControls.addArrangedSubview(moreButton)
 
         controls.spacing = 7
         controls.addArrangedSubview(windowControls)
         controls.addArrangedSubview(actionDivider)
+        if let roleMarker { controls.addArrangedSubview(roleMarker) }
         controls.addArrangedSubview(quickActions)
         controls.translatesAutoresizingMaskIntoConstraints = false
         trailingControls.translatesAutoresizingMaskIntoConstraints = false
@@ -150,15 +133,13 @@ final class CompanionPanelContent: NSView {
         ]
         setControlsPlacement(controlsPlacement)
 
-        configure(closeButton, symbol: "xmark", label: L10n.text("Скрыть окно"), shortcut: closeShortcut)
         configure(
             newChatButton, symbol: "square.and.pencil", pointSize: 11, weight: .regular,
-            label: L10n.text("Новый чат"), shortcut: newChatShortcut
+            label: L10n.text("Новый чат")
         )
-        configure(copyConversationLinkButton, symbol: "link", label: L10n.text("Скопировать ссылку на разговор"))
+        configure(newInstanceButton, symbol: "plus.rectangle.on.rectangle", label: L10n.text("New Instance"))
         configure(moreButton, symbol: "ellipsis", label: L10n.text("Ещё"))
         setExpanded(false)
-        setNativeChatGPT(icon: nil, canOpenConversation: false)
         updateColors()
     }
 
@@ -167,7 +148,10 @@ final class CompanionPanelContent: NSView {
     func setWebView(_ webView: NSView) {
         guard self.webView !== webView else { return }
         webWidthConstraint?.isActive = false
+        NSLayoutConstraint.deactivate(loadingOverlayConstraints)
+        loadingOverlayConstraints.removeAll()
         if let current = self.webView {
+            (current as? ChatPageContainer)?.loadingOverlay.removeFromSuperview()
             content.removeArrangedSubview(current)
             current.removeFromSuperview()
         }
@@ -176,6 +160,18 @@ final class CompanionPanelContent: NSView {
         let widthConstraint = webView.widthAnchor.constraint(equalTo: content.widthAnchor)
         widthConstraint.isActive = true
         webWidthConstraint = widthConstraint
+        if let page = webView as? ChatPageContainer {
+            // Keep the native loader above the entire web container in the window's composition.
+            let overlay = page.loadingOverlay
+            addSubview(overlay, positioned: .above, relativeTo: content)
+            loadingOverlayConstraints = [
+                overlay.leadingAnchor.constraint(equalTo: page.leadingAnchor),
+                overlay.trailingAnchor.constraint(equalTo: page.trailingAnchor),
+                overlay.topAnchor.constraint(equalTo: page.topAnchor),
+                overlay.bottomAnchor.constraint(equalTo: page.bottomAnchor)
+            ]
+            NSLayoutConstraint.activate(loadingOverlayConstraints)
+        }
     }
 
     func setControlsPlacement(_ placement: PanelControlsPlacement) {
@@ -186,6 +182,7 @@ final class CompanionPanelContent: NSView {
         controlsPlacement = placement
 
         let isSide = placement == .side
+        roleMarker?.setSidePlacement(isSide)
         for stack in [controls, windowControls, quickActions, trailingControls] {
             stack.orientation = isSide ? .vertical : .horizontal
             stack.alignment = isSide ? .centerX : .centerY
@@ -194,13 +191,15 @@ final class CompanionPanelContent: NSView {
     }
 
     func setExpanded(_ expanded: Bool) {
-        self.expanded = expanded
-        configure(
-            expandButton,
-            symbol: expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-            label: expanded ? L10n.text("Восстановить размер окна") : L10n.text("Развернуть окно"),
-            shortcut: expandShortcut
-        )
+        windowControls.setExpanded(expanded)
+    }
+
+    func commitInstanceRename() {
+        roleMarker?.commitRename()
+    }
+
+    func cancelInstanceRename() -> Bool {
+        roleMarker?.cancelRename() ?? false
     }
 
     func setCodexMode(_ isCodex: Bool) {
@@ -211,35 +210,9 @@ final class CompanionPanelContent: NSView {
         )
     }
 
-    func setNativeChatGPT(icon: NSImage?, canOpenConversation: Bool) {
-        let button = openInChatGPTButton
-        if let image = icon?.copy() as? NSImage, let openInChatGPTAction {
-            image.size = NSSize(width: 16, height: 16)
-            button.image = image
-            button.target = openInChatGPTTarget
-            button.action = openInChatGPTAction
-            button.menu = canOpenConversation ? browserContextMenu : nil
-            applyHint(L10n.text("Открыть в ChatGPT"), to: button)
-        } else {
-            button.target = openInBrowserAction == nil ? openInChatGPTTarget : openInBrowserTarget
-            button.action = openInBrowserAction ?? openInChatGPTAction
-            button.menu = nil
-            configure(button, symbol: "globe", label: L10n.text("Открыть в браузере"))
-        }
-        button.isHidden = button.action == nil
-        button.isEnabled = canOpenConversation && !button.isHidden
-        if !button.isEnabled { button.layer?.backgroundColor = nil }
-        copyConversationLinkButton.isEnabled = canOpenConversation
-        if !canOpenConversation { copyConversationLinkButton.layer?.backgroundColor = nil }
-    }
-
     func setShortcutHints(close: String?, expand: String?, newChat: String?) {
-        closeShortcut = close
-        expandShortcut = expand
-        newChatShortcut = newChat
-        applyHint(L10n.text("Скрыть окно"), shortcut: closeShortcut, to: closeButton)
-        applyHint(L10n.text("Новый чат"), shortcut: newChatShortcut, to: newChatButton)
-        setExpanded(expanded)
+        windowControls.setShortcutHints(close: close, expand: expand)
+        applyHint(L10n.text("Новый чат"), shortcut: newChat, to: newChatButton)
     }
 
     @objc private func showMoreMenu(_ sender: NSButton) {
@@ -264,16 +237,227 @@ final class CompanionPanelContent: NSView {
 
     private func updateColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            let surface = pageBackgroundColor ?? .textBackgroundColor
+            let surface = pageBackgroundColor ?? ChatPageContainer.defaultSurface(in: effectiveAppearance)
             let railForeground = pageForegroundColor ?? .labelColor
             layer?.backgroundColor = surface.cgColor
+            (webView as? ChatPageContainer)?.setSurfaceColor(surface)
             layer?.borderColor = NSColor.separatorColor.cgColor
             actionDivider.layer?.backgroundColor = railForeground.withAlphaComponent(0.20).cgColor
-            for button in [closeButton, expandButton, newChatButton, openInChatGPTButton,
-                           copyConversationLinkButton, switchModeButton, moreButton] {
+            roleMarker?.setColors(surface: surface, foreground: railForeground)
+            for button in [newChatButton, newInstanceButton, switchModeButton, moreButton] {
                 button.contentTintColor = pageForegroundColor ?? .secondaryLabelColor
                 button.hoverColor = railForeground.withAlphaComponent(0.10).cgColor
             }
+        }
+    }
+
+    private final class PanelRoleMarker: NSView, NSTextFieldDelegate {
+        private final class RenameButton: NSButton {
+            override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        }
+
+        private let instanceNumber: Int
+        private let onNameChange: ((String?) -> Void)?
+        private var name: String?
+        private let titleLabel = NSTextField(labelWithString: "")
+        private let suffixLabel = NSTextField(labelWithString: "")
+        private let symbolView = NSImageView()
+        private let sideNameLabel = NSTextField(labelWithString: "")
+        private let numberLabel = NSTextField(labelWithString: "")
+        private let renameButton = RenameButton()
+        private let caption = NSStackView()
+        private let editor = NSView()
+        private let nameField = NSTextField()
+        private let editorSuffixLabel = NSTextField(labelWithString: "")
+        private var isSide = false
+        weak var editingHost: NSView?
+
+        init(instanceNumber: Int, name: String?, onNameChange: ((String?) -> Void)?) {
+            self.instanceNumber = instanceNumber
+            self.name = name
+            self.onNameChange = onNameChange
+            super.init(frame: .zero)
+
+            titleLabel.font = .systemFont(ofSize: 11, weight: .medium)
+            titleLabel.lineBreakMode = .byTruncatingTail
+            titleLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 112).isActive = true
+            suffixLabel.font = titleLabel.font
+            suffixLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+            caption.orientation = .horizontal
+            caption.alignment = .centerY
+            caption.spacing = 4
+            caption.addArrangedSubview(titleLabel)
+            caption.addArrangedSubview(suffixLabel)
+            sideNameLabel.font = .systemFont(ofSize: 10, weight: .medium)
+            sideNameLabel.alignment = .center
+            sideNameLabel.lineBreakMode = .byTruncatingTail
+            numberLabel.font = .monospacedDigitSystemFont(ofSize: 9, weight: .medium)
+            numberLabel.alignment = .center
+            numberLabel.lineBreakMode = .byTruncatingTail
+            symbolView.image = NSImage(
+                systemSymbolName: "rectangle.on.rectangle",
+                accessibilityDescription: nil
+            )?.withSymbolConfiguration(.init(pointSize: 11, weight: .medium))
+            symbolView.imageScaling = .scaleProportionallyDown
+
+            for view in [titleLabel, suffixLabel, caption, symbolView, sideNameLabel, numberLabel] {
+                view.setAccessibilityElement(false)
+            }
+            let badgeContent = NSStackView(views: [caption, symbolView, sideNameLabel, numberLabel])
+            badgeContent.orientation = .vertical
+            badgeContent.alignment = .centerX
+            badgeContent.spacing = 1
+            Self.addPaddedStack(badgeContent, to: self)
+
+            renameButton.isBordered = false
+            renameButton.title = ""
+            renameButton.target = self
+            renameButton.action = #selector(beginRename)
+            renameButton.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(renameButton, positioned: .above, relativeTo: nil)
+
+            editor.translatesAutoresizingMaskIntoConstraints = false
+            nameField.font = titleLabel.font
+            nameField.isBordered = false
+            nameField.drawsBackground = false
+            nameField.focusRingType = .none
+            nameField.placeholderString = L10n.text("Имя окна")
+            nameField.setAccessibilityLabel(L10n.text("Имя окна"))
+            nameField.delegate = self
+            editorSuffixLabel.stringValue = "#\(instanceNumber)"
+            editorSuffixLabel.font = titleLabel.font
+            editorSuffixLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+            let editorContent = NSStackView(views: [nameField, editorSuffixLabel])
+            editorContent.orientation = .horizontal
+            editorContent.alignment = .centerY
+            editorContent.spacing = 4
+            Self.addPaddedStack(editorContent, to: editor)
+
+            NSLayoutConstraint.activate([
+                symbolView.widthAnchor.constraint(equalToConstant: 14),
+                symbolView.heightAnchor.constraint(equalToConstant: 12),
+                sideNameLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 24),
+                numberLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 24),
+                renameButton.leadingAnchor.constraint(equalTo: leadingAnchor),
+                renameButton.trailingAnchor.constraint(equalTo: trailingAnchor),
+                renameButton.topAnchor.constraint(equalTo: topAnchor),
+                renameButton.bottomAnchor.constraint(equalTo: bottomAnchor),
+                editor.widthAnchor.constraint(equalToConstant: 158)
+            ])
+            updateName()
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        private static func addPaddedStack(_ stack: NSStackView, to background: NSView) {
+            background.wantsLayer = true
+            background.layer?.cornerRadius = 5
+            background.addSubview(stack)
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                stack.leadingAnchor.constraint(equalTo: background.leadingAnchor, constant: 5),
+                stack.trailingAnchor.constraint(equalTo: background.trailingAnchor, constant: -5),
+                stack.topAnchor.constraint(equalTo: background.topAnchor, constant: 3),
+                stack.bottomAnchor.constraint(equalTo: background.bottomAnchor, constant: -3)
+            ])
+        }
+
+        func setSidePlacement(_ isSide: Bool) {
+            self.isSide = isSide
+            caption.isHidden = isSide
+            symbolView.isHidden = !isSide || name != nil
+            sideNameLabel.isHidden = !isSide || name == nil
+            numberLabel.isHidden = !isSide
+        }
+
+        func setColors(surface: NSColor, foreground: NSColor) {
+            titleLabel.textColor = foreground
+            suffixLabel.textColor = foreground
+            sideNameLabel.textColor = foreground
+            numberLabel.textColor = foreground
+            symbolView.contentTintColor = foreground
+            let background = surface.blended(withFraction: 0.10, of: foreground)?.cgColor
+            layer?.backgroundColor = background
+            editor.layer?.backgroundColor = background
+            nameField.textColor = foreground
+            editorSuffixLabel.textColor = foreground
+        }
+
+        private func updateName() {
+            let identifier = "#\(instanceNumber)"
+            titleLabel.stringValue = name ?? L10n.text("Доп. %d", instanceNumber)
+            suffixLabel.stringValue = identifier
+            suffixLabel.isHidden = name == nil
+            sideNameLabel.stringValue = name ?? ""
+            numberLabel.stringValue = name == nil ? String(instanceNumber) : identifier
+            setSidePlacement(isSide)
+            let title = name.map { "\($0) \(identifier)" } ?? L10n.text("Дополнительное окно %d", instanceNumber)
+            renameButton.toolTip = "\(L10n.text("Переименовать окно")) · \(title)"
+            renameButton.setAccessibilityLabel(title)
+            renameButton.setAccessibilityHelp(L10n.text("Переименовать окно"))
+        }
+
+        @objc private func beginRename() {
+            guard editor.superview == nil, let editingHost, let window else { return }
+            nameField.stringValue = name ?? ""
+            editingHost.addSubview(editor, positioned: .above, relativeTo: nil)
+            NSLayoutConstraint.activate([
+                editor.leadingAnchor.constraint(equalTo: leadingAnchor),
+                editor.centerYAnchor.constraint(equalTo: centerYAnchor)
+            ])
+            alphaValue = 0
+            setAccessibilityElement(false)
+            renameButton.setAccessibilityElement(false)
+            editingHost.layoutSubtreeIfNeeded()
+            nameField.selectText(nil)
+            if nameField.currentEditor() == nil {
+                _ = window.makeFirstResponder(nameField)
+            }
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            guard control === nameField, !textView.hasMarkedText() else { return false }
+            switch commandSelector {
+            case #selector(NSResponder.insertNewline(_:)):
+                finishRename(with: textView.string, restoreFocus: true)
+                return true
+            case #selector(NSResponder.cancelOperation(_:)):
+                return cancelRename()
+            default:
+                return false
+            }
+        }
+
+        func controlTextDidEndEditing(_ notification: Notification) {
+            let fieldEditor = notification.userInfo?["NSFieldEditor"] as? NSTextView
+            finishRename(with: fieldEditor?.string ?? nameField.stringValue, restoreFocus: false)
+        }
+
+        func commitRename() {
+            finishRename(with: nameField.currentEditor()?.string ?? nameField.stringValue, restoreFocus: false)
+        }
+
+        func cancelRename() -> Bool {
+            guard editor.superview != nil else { return false }
+            finishRename(with: nil, restoreFocus: true)
+            return true
+        }
+
+        private func finishRename(with enteredName: String?, restoreFocus: Bool) {
+            guard editor.superview != nil else { return }
+            nameField.delegate = nil
+            alphaValue = 1
+            renameButton.setAccessibilityElement(true)
+            editor.removeFromSuperview()
+            if let enteredName {
+                let normalized = enteredName.components(separatedBy: .newlines).joined(separator: " ")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                name = normalized.isEmpty ? nil : normalized
+                updateName()
+                onNameChange?(name)
+            }
+            if restoreFocus { window?.makeFirstResponder(renameButton) }
+            nameField.delegate = self
         }
     }
 
@@ -334,19 +518,6 @@ final class CompanionPanelContent: NSView {
             layer?.backgroundColor = nil
         }
 
-        override func mouseDown(with event: NSEvent) {
-            if event.modifierFlags.contains(.control), let menu {
-                NSMenu.popUpContextMenu(menu, with: event, for: self)
-            } else {
-                super.mouseDown(with: event)
-            }
-        }
-
-        override func accessibilityPerformShowMenu() -> Bool {
-            guard let menu else { return super.accessibilityPerformShowMenu() }
-            menu.popUp(positioning: nil, at: NSPoint(x: bounds.minX, y: bounds.maxY), in: self)
-            return true
-        }
     }
 
     private final class DragRail: NSView {

@@ -55,8 +55,10 @@ executable="$bundle/Contents/MacOS/$executable_name"
     "$project_root/packaging/Brand/CompanionChat.icns" \
     "$project_root/packaging/Brand/CompanionChatMenu.png" \
     "$project_root/packaging/Brand/CompanionChatMenu@2x.png" \
+    "$project_root/packaging/Brand/companion-chat-loader.json" \
     "$bundle/Contents/Resources"
 embed_sparkle "$binary_directory" "$bundle" "$sparkle_artifact"
+embed_lottie "$binary_directory" "$bundle" "$scratch_path/checkouts/lottie-spm"
 /usr/bin/plutil -lint "$bundle/Contents/Info.plist" >&2
 architectures="$(/usr/bin/xcrun lipo -archs "$executable")"
 case "$architectures" in

@@ -18,10 +18,6 @@ struct NativeChatGPT {
         return nil
     }
 
-    var icon: NSImage {
-        NSWorkspace.shared.icon(forFile: applicationURL.path)
-    }
-
     func openConversation(_ url: URL) async throws {
         let destination = try Self.destination(for: url, in: Bundle(url: applicationURL))
         let configuration = NSWorkspace.OpenConfiguration()

@@ -64,6 +64,34 @@ final class PanelVisibilityAnimation {
 
     var isConcealing: Bool { transition?.revealing == false }
 
+    func reveal(_ window: NSWindow, settings: PanelAnimationSettings) {
+        reveal(
+            window, style: settings.style, direction: settings.direction,
+            durationMilliseconds: settings.timing.revealMilliseconds,
+            reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        )
+    }
+
+    func conceal(
+        _ window: NSWindow, settings: PanelAnimationSettings,
+        completion: @escaping @MainActor @Sendable () -> Void
+    ) {
+        conceal(
+            window, style: settings.style, direction: settings.direction,
+            durationMilliseconds: settings.timing.concealMilliseconds,
+            reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+            completion: completion
+        )
+    }
+
+    func cancel(in window: NSWindow) {
+        transition = nil
+        cancelSnapshotDeadline()
+        overlay?.panel.close()
+        overlay = nil
+        setAlpha(1, of: window)
+    }
+
     func reveal(
         _ window: NSWindow, style: PanelAnimationStyle, direction: PanelAnimationDirection,
         durationMilliseconds: Int, reduceMotion: Bool
@@ -97,6 +125,14 @@ final class PanelVisibilityAnimation {
 
         if next.duration <= 0 {
             finish(next, in: window)
+        } else if PanelWindowSnapshot.usesLiveContent(in: window) {
+            // A live window keeps the animated loader above WebKit from its first visible frame.
+            if let overlay {
+                setAlpha(overlay.panel.alphaValue, of: window)
+                overlay.panel.close()
+                self.overlay = nil
+            }
+            fadeWindow(for: next, in: window)
         } else if let overlay {
             let startPose = overlay.surface.presentation()?.transform ?? overlay.surface.transform
             animateOverlay(overlay, from: startPose, for: next, in: window)

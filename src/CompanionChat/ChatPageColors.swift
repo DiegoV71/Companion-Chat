@@ -62,6 +62,13 @@ struct ChatPageColors {
             const message = JSON.stringify(colors);
             if (message !== lastMessage) {
                 lastMessage = message;
+                const rootStyle = document.documentElement.style;
+                const trackColor = '--companion-chat-scrollbar-surface';
+                if (background) {
+                    rootStyle.setProperty(trackColor, `rgb(${background[0]} ${background[1]} ${background[2]})`);
+                } else {
+                    rootStyle.removeProperty(trackColor);
+                }
                 window.webkit.messageHandlers.\(messageName).postMessage(colors);
             }
         }

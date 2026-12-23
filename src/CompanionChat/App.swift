@@ -18,11 +18,46 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
         var homeURL: URL { self == .chat ? ChatWebView.homeURL : ChatWebView.codexURL }
     }
 
+    private enum DownloadNotice {
+        case saved(URL)
+        case failed(String)
+    }
+
+    private struct ComposerRequest {
+        struct Destination {
+            let url: URL?
+            let navigationStamp: UUID
+        }
+
+        let text: String
+        let sendImmediately: Bool
+        var destination: Destination? = nil
+    }
+
+    private enum ComposerNotice: Equatable {
+        case insertionUnavailable
+        case newChatUnavailable
+        case sendBlocked
+        case insertedWithoutSending
+        case uncertainSend
+
+        var title: String {
+            switch self {
+            case .insertionUnavailable: return L10n.text("Не удалось вставить текст")
+            case .newChatUnavailable: return L10n.text("Не удалось открыть новый чат. Промпт можно скопировать.")
+            case .sendBlocked: return L10n.text("Автоотправка недоступна. Можно вставить промпт в поле ввода.")
+            case .insertedWithoutSending: return L10n.text("Промпт вставлен. Отправьте его в ChatGPT.")
+            case .uncertainSend: return L10n.text("Не удалось подтвердить отправку. Проверьте чат.")
+            }
+        }
+    }
+
     private struct PanelDrag {
         let frame: NSRect
         let pointer: NSPoint
         let canSnap: Bool
         let startingSnapFrame: NSRect?
+        let startingAdjacentFrame: NSRect?
         var moved = false
     }
 
@@ -32,25 +67,39 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private let regularChat = ChatWebView()
     private var codexChat: ChatWebView?
     private var mode: Mode = .chat
+    private var siteCodexMode = false
+    private var isSwitchingSiteMode = false
+    private var showsCodexMode: Bool { mode == .codex || siteCodexMode }
     private var loadedModes: Set<Mode> = []
     private var chat: ChatWebView { mode == .codex ? codexChat ?? regularChat : regularChat }
-    private let panel = CompanionPanel(
-        contentRect: NSRect(origin: .zero, size: WindowPlacement.defaultSize),
-        styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
-        backing: .buffered,
-        defer: false
-    )
+    private let panel = CompanionPanel()
     private let notice = NSTextField(labelWithString: "")
+    private let downloadLabel = NSTextField(labelWithString: "")
+    private var downloadBar: NSStackView?
+    private var revealDownloadButton: NSButton?
+    private var selectionBar: NSStackView?
+    private var selectionLabel: NSTextField?
+    private var insertSelectionButton: NSButton?
+    private var copySelectionButton: NSButton?
+    private var downloadNotices: [Mode: DownloadNotice] = [:]
+    private var composerRequests: [ComposerRequest] = []
+    private var composerNotice: ComposerNotice?
+    private var selectedTexts: [String] = []
+    private var selectionTask: Task<Void, Never>?
+    private var isCheckingNavigation = false
+    private var extraPanels: [ExtraChatPanel] = []
+    private var focusedExtraPanel: ExtraChatPanel? { extraPanels.first(where: \.isKeyWindow) }
     private let visibilityAnimation = PanelVisibilityAnimation()
     private var noticeBar: NSView?
     private var panelContent: CompanionPanelContent?
     private var frameBeforeExpansion: NSRect?
     private var isClearingSession = false
     private var statusItem: NSStatusItem?
-    private var previousApp: NSRunningApplication?
+    private var lastActiveExternalApp: NSRunningApplication?
     private var hiddenAt: Date?
     private var isCheckingReset = false
     private var settings: SettingsWindow?
+    private var rememberSizeFromInstance: Int?
     private var shortcutError: (any Error)?
     private var codexShortcutError: (any Error)?
     private var renderedLanguage = L10n.effectiveLanguage
@@ -60,7 +109,6 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private var codexShortcut = Shortcut.codexDefault
     private var localShortcuts: [String: Shortcut] = [:]
     private var commandItems: [String: [NSMenuItem]] = [:]
-    private var nativeChatGPT: NativeChatGPT?
     private lazy var hotkey = GlobalShortcut { [weak self] candidate in
         guard let self, settings?.captureRegisteredShortcut(candidate) != true else { return }
         togglePanel()
@@ -71,25 +119,8 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
     private var panelShortcutMonitor: Any?
     private lazy var placement = WindowPlacement(defaults: defaults)
-    private lazy var snapPreview: NSPanel = {
-        let preview = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
-                              backing: .buffered, defer: true)
-        preview.isOpaque = false
-        preview.backgroundColor = .clear
-        preview.hasShadow = false
-        preview.ignoresMouseEvents = true
-        preview.isExcludedFromWindowsMenu = true
-        preview.level = panel.level
-        preview.collectionBehavior = panel.collectionBehavior
-        let outline = NSView()
-        outline.wantsLayer = true
-        outline.layer?.cornerRadius = 14
-        outline.layer?.borderWidth = 1
-        preview.contentView = outline
-        return preview
-    }()
+    private lazy var snapPreview = PanelSnapPreview(owner: panel)
     private var panelDrag: PanelDrag?
-    private var previewedSnapFrame: NSRect?
     private var isApplyingFrame = false
     private var didFinishLaunching = false
     private var pendingDeepLink: CompanionDeepLink?
@@ -106,6 +137,10 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     private let commands: [(title: String, action: Selector, shortcut: Shortcut)] = [
         ("Новый чат", #selector(newChat), Shortcut(menuKey: "n", keyCode: kVK_ANSI_N)),
+        (
+            "New Instance", #selector(openNewInstance),
+            Shortcut(menuKey: "n", keyCode: kVK_ANSI_N, modifiers: [.command, .shift])
+        ),
         ("Перезагрузить страницу", #selector(retry), Shortcut(menuKey: "r", keyCode: kVK_ANSI_R)),
         ("Назад", #selector(goBack), Shortcut(menuKey: "[", keyCode: kVK_ANSI_LeftBracket)),
         ("Вперёд", #selector(goForward), Shortcut(menuKey: "]", keyCode: kVK_ANSI_RightBracket)),
@@ -151,6 +186,12 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let workspace = NSWorkspace.shared
+        rememberExternalApp(workspace.frontmostApplication)
+        workspace.notificationCenter.addObserver(
+            self, selector: #selector(workspaceDidActivateApplication(_:)),
+            name: NSWorkspace.didActivateApplicationNotification, object: workspace
+        )
         AppAppearance.selected(in: defaults).apply()
         configureWindow()
         connect(regularChat, for: .chat)
@@ -191,6 +232,7 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
             loadModeIfNeeded()
             show()
         }
+        NSApp.servicesProvider = self
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -199,6 +241,7 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
         if let panelShortcutMonitor { NSEvent.removeMonitor(panelShortcutMonitor) }
         hotkey.unregister()
         codexHotkey.unregister()
@@ -220,26 +263,22 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
         case .chat:
             openChatMode()
         case .newChat:
-            newChat()
+            openConversation(ChatWebView.homeURL, startsNewChat: true)
+        case .newChatWithPrompt(let text, let sendImmediately):
+            openConversation(ChatWebView.homeURL, startsNewChat: true,
+                             prompt: ComposerRequest(text: text, sendImmediately: sendImmediately))
         case .codex:
-            openCodex()
+            openMode(.codex)
         case .conversation(let address):
-            guard !isClearingSession else { return }
-            guard panel.attachedSheet == nil, !chat.isChoosingAttachment else {
-                showPanel()
-                return
-            }
-            selectMode(.chat)
-            if chat.conversationURL != address {
-                loadedModes.insert(.chat)
-                chat.load(address)
-            }
-            showPanel()
+            openConversation(address)
+        case .prompt(let text, let sendImmediately):
+            enqueueComposerText(text, sendImmediately: sendImmediately)
         }
     }
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {
         cancelPanelDrag()
+        for instance in extraPanels { instance.invalidatePlacement() }
         settings?.updateDisplays(placement.displays)
         if panel.isVisible {
             if frameBeforeExpansion != nil, let screen = panel.screen ?? NSScreen.main {
@@ -251,24 +290,7 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     private func configureWindow() {
-        panel.title = "Companion Chat"
-        panel.titleVisibility = .hidden
-        panel.titlebarAppearsTransparent = true
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        if #available(macOS 11.0, *) { panel.titlebarSeparatorStyle = .none }
-        for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-            panel.standardWindowButton(button)?.isHidden = true
-        }
-        panel.delegate = self
-        panel.animationBehavior = .none
-        panel.isReleasedWhenClosed = false
-        panel.isFloatingPanel = true
-        panel.level = .floating
-        panel.hidesOnDeactivate = false
-        panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-        panel.minSize = WindowPlacement.minimumSize
-        panel.tabbingMode = .disallowed
+        panel.configureShell(delegate: self)
         panel.runKeyEquivalent = { [weak self] event in
             self?.runCommand(for: event) ?? false
         }
@@ -279,26 +301,47 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
         noticeBar.edgeInsets = NSEdgeInsets(top: 6, left: 12, bottom: 6, right: 12)
         noticeBar.isHidden = true
         self.noticeBar = noticeBar
+        let revealDownload = button(L10n.text("Показать в Finder"), action: #selector(revealDownload))
+        downloadLabel.lineBreakMode = .byTruncatingMiddle
+        downloadLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let downloads = statusBar([
+            downloadLabel, revealDownload, button(L10n.text("Закрыть"), action: #selector(dismissDownload))
+        ])
+        self.downloadBar = downloads
+        revealDownloadButton = revealDownload
+        let selectionLabel = NSTextField(labelWithString: "")
+        selectionLabel.lineBreakMode = .byTruncatingTail
+        selectionLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let insert = button(L10n.text("Вставить"), action: #selector(insertRetainedText))
+        let copy = button(L10n.text("Скопировать"), action: #selector(copySelection))
+        self.selectionLabel = selectionLabel
+        insertSelectionButton = insert
+        copySelectionButton = copy
+        let selection = statusBar([
+            selectionLabel, insert, copy,
+            button(L10n.text("Закрыть"), action: #selector(dismissSelection))
+        ])
+        selectionBar = selection
+        let notices = NSStackView(views: [noticeBar, downloads, selection])
+        notices.orientation = .vertical
+        notices.alignment = .leading
+        notices.spacing = 0
+        for row in [noticeBar, downloads, selection] {
+            row.widthAnchor.constraint(equalTo: notices.widthAnchor).isActive = true
+        }
 
-        let moreMenu = NSMenu()
-        moreMenu.addItem(makeItem(L10n.text("Настройки…"), #selector(openSettings)))
-        moreMenu.addItem(.separator())
-        moreMenu.addItem(makeItem(L10n.text("Выйти и очистить веб-сеанс…"), #selector(confirmClearSession)))
         let content = CompanionPanelContent(
-            webView: chat.container, noticeBar: noticeBar,
+            webView: chat.container, noticeBar: notices,
             closeTarget: self, closeAction: #selector(hide),
             expandTarget: self, expandAction: #selector(toggleExpanded),
             newChatTarget: self, newChatAction: #selector(newChat),
-            openInChatGPTTarget: self, openInChatGPTAction: #selector(openInNativeChatGPT),
-            openInBrowserTarget: self, openInBrowserAction: #selector(openInBrowser),
-            panelActionTarget: self, copyConversationLinkAction: #selector(copyConversationLink),
-            switchModeAction: #selector(switchPanelMode),
-            moreMenu: moreMenu, controlsPlacement: controlsPlacement,
+            panelActionTarget: self,
+            switchModeAction: #selector(switchPanelMode), newInstanceAction: #selector(openNewInstance),
+            moreMenu: makePanelMenu(), controlsPlacement: controlsPlacement,
             onWindowDrag: { [weak self] event in self?.handlePanelDrag(event) }
         )
         panelContent = content
         panel.contentView = content
-        refreshNativeChatGPT()
         updateModeAppearance()
         panel.cancelAction = { [weak self] in
             guard let self else { return false }
@@ -310,14 +353,37 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
         }
     }
 
+    private func makePanelMenu(instanceNumber: Int? = nil) -> NSMenu {
+        let menu = NSMenu()
+        for (title, action) in [
+            ("Открыть в ChatGPT", #selector(openInNativeChatGPT(_:))),
+            ("Открыть в браузере", #selector(openInBrowser(_:))),
+            ("Скопировать ссылку на разговор", #selector(copyConversationLink(_:)))
+        ] {
+            let item = makeItem(L10n.text(title), action)
+            item.representedObject = instanceNumber
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    private func conversationPage(for item: NSMenuItem) -> ChatWebView? {
+        if let instanceNumber = item.representedObject as? Int {
+            return extraPanels.first(where: { $0.number == instanceNumber })?.page
+        }
+        return chat
+    }
+
     private func connect(_ page: ChatWebView, for pageMode: Mode) {
+        page.onSiteCodexModeChange = { [weak self] isCodex in
+            self?.updateSiteMode(isCodex)
+        }
         page.onConversationURLChange = { [weak self, weak page] _ in
             guard let self, let page else { return }
             if !isClearingSession, let url = page.view.url,
                let destination = ChatWebView.resumeURL(from: url, forCodex: pageMode == .codex) {
                 defaults.set(destination.absoluteString, forKey: pageMode.savedPageKey)
             }
-            if mode == pageMode { updateConversationButtons() }
         }
         page.onPageColorsChange = { [weak self] color in
             guard let self else { return }
@@ -333,6 +399,12 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
             chatNotices[pageMode] = message
             if mode == pageMode { updateModeAppearance() }
         }
+        page.onDownloadFailure = { [weak self] message in
+            self?.setDownloadNotice(.failed(message), for: pageMode)
+        }
+        page.onDownloadSuccess = { [weak self] file in
+            self?.setDownloadNotice(.saved(file), for: pageMode)
+        }
         page.onLoad = { [weak self, weak page] in
             guard let self, let page else { return }
             chatNotices[pageMode] = nil
@@ -346,13 +418,15 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     private func updateModeAppearance() {
         panel.title = mode == .chat ? "Companion Chat — ChatGPT" : "Companion Chat — Codex"
-        panelContent?.setCodexMode(mode == .codex)
+        updateModeButtons()
         let appearance = pageColorsByMode[mode]
         panelContent?.setPageColors(
             backgroundColor: appearance?.backgroundColor, foregroundColor: appearance?.foregroundColor
         )
         notice.stringValue = chatNotices[mode] ?? ""
         noticeBar?.isHidden = chatNotices[mode] == nil
+        updateDownloadNotice()
+        updateSelectionNotice()
     }
 
     private func selectMode(_ requestedMode: Mode) {
@@ -365,7 +439,18 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
         mode = requestedMode
         panelContent?.setWebView(chat.container)
         updateModeAppearance()
-        updateConversationButtons()
+        for instance in extraPanels { instance.setCodexMode(mode == .codex) }
+    }
+
+    private func updateSiteMode(_ isCodex: Bool) {
+        guard !isClearingSession, siteCodexMode != isCodex else { return }
+        siteCodexMode = isCodex
+        updateModeButtons()
+    }
+
+    private func updateModeButtons() {
+        panelContent?.setCodexMode(showsCodexMode)
+        for instance in extraPanels { instance.setSiteCodexModeIndicator(siteCodexMode) }
     }
 
     private func loadModeIfNeeded() {
@@ -464,32 +549,28 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
             expand: hint(for: #selector(toggleExpanded)),
             newChat: hint(for: #selector(newChat))
         )
-    }
-
-    private func refreshNativeChatGPT() {
-        nativeChatGPT = NativeChatGPT.installedApplication()
-        updateConversationButtons()
-    }
-
-    private func updateConversationButtons() {
-        panelContent?.setNativeChatGPT(
-            icon: nativeChatGPT?.icon, canOpenConversation: !isClearingSession && chat.conversationURL != nil
-        )
+        for instance in extraPanels {
+            instance.setShortcutHints(
+                close: hint(for: #selector(closeCurrentWindow)),
+                expand: hint(for: #selector(toggleExpanded)),
+                newChat: hint(for: #selector(newChat))
+            )
+        }
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
         if renderedLanguage != L10n.effectiveLanguage {
             retranslateInterface()
         }
-        refreshNativeChatGPT()
     }
 
     private func addChatItems(to menu: NSMenu, includeOpenCommands: Bool = true) {
         menu.addItem(makeCommandItem(#selector(newChat)))
+        menu.addItem(makeCommandItem(#selector(openNewInstance)))
         if includeOpenCommands {
             menu.addItem(makeItem(L10n.text("Открыть Codex"), #selector(openCodex)))
             menu.addItem(makeItem(L10n.text("Открыть ссылку…"), #selector(openChatLink)))
-            menu.addItem(makeItem(L10n.text("Открыть в браузере"), #selector(openInBrowser)))
+            menu.addItem(makeItem(L10n.text("Открыть в браузере"), #selector(openInBrowser(_:))))
         }
         menu.addItem(makeCommandItem(#selector(retry)))
         menu.addItem(.separator())
@@ -522,6 +603,18 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if let extraPanel = focusedExtraPanel {
+            switch item.action {
+            case #selector(newChat), #selector(retry), #selector(toggleExpanded), #selector(resetPanelSize),
+                 #selector(closeCurrentWindow):
+                return !isClearingSession && !extraPanel.isBusy
+            case #selector(goBack):
+                return !isClearingSession && !extraPanel.isBusy && extraPanel.page.canGoBack
+            case #selector(goForward):
+                return !isClearingSession && !extraPanel.isBusy && extraPanel.page.canGoForward
+            default: break
+            }
+        }
         switch item.action {
         case #selector(toggleAutomaticUpdateChecks):
             guard let updater = updaterController?.updater else { return false }
@@ -531,10 +624,19 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
             guard let updater = updaterController?.updater else { return false }
             item.state = updater.automaticallyDownloadsUpdates ? .on : .off
             return updater.automaticallyChecksForUpdates && updater.allowsAutomaticUpdates
-        case #selector(openInBrowser): return !isClearingSession && chat.conversationURL != nil
-        case #selector(openChatMode), #selector(openCodex):
-            item.state = (item.action == #selector(openChatMode) ? mode == .chat : mode == .codex) ? .on : .off
-            return !isClearingSession && panel.attachedSheet == nil && !chat.isChoosingAttachment
+        case #selector(openInBrowser(_:)), #selector(copyConversationLink(_:)):
+            return !isClearingSession && conversationPage(for: item)?.conversationURL != nil
+        case #selector(openInNativeChatGPT(_:)):
+            return !isClearingSession && conversationPage(for: item)?.conversationURL != nil &&
+                NativeChatGPT.installedApplication() != nil
+        case #selector(openNewInstance):
+            return canOpenNewInstance
+        case #selector(openChatMode):
+            item.state = showsCodexMode ? .off : .on
+            return canChangeMode
+        case #selector(openCodex):
+            item.state = showsCodexMode ? .on : .off
+            return canChangeMode
         case #selector(newChat), #selector(openChatLink), #selector(retry), #selector(confirmClearSession):
             return !isClearingSession && panel.attachedSheet == nil
         case #selector(goBack): return !isClearingSession && panel.attachedSheet == nil && chat.canGoBack
@@ -547,7 +649,11 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     private func runCommand(for event: NSEvent) -> Bool {
-        guard panel.attachedSheet == nil else { return false }
+        if let extraPanel = focusedExtraPanel {
+            guard !extraPanel.isBusy else { return false }
+        } else {
+            guard panel.isKeyWindow, panel.attachedSheet == nil else { return false }
+        }
         for command in commands {
             let key = NSStringFromSelector(command.action)
             let shortcut = localShortcuts[key] ?? command.shortcut
@@ -561,7 +667,9 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     private func handlePanelShortcut(_ event: NSEvent) -> NSEvent? {
-        guard event.window === panel, panel.attachedSheet == nil, !chat.isChoosingAttachment else { return event }
+        let inPrimary = event.window === panel && panel.attachedSheet == nil && !chat.isChoosingAttachment
+        let inExtra = focusedExtraPanel?.isBusy == false
+        guard inPrimary || inExtra else { return event }
         let handled = hotkey.handleLocalKey(event, shortcut: shortcut) ||
             codexHotkey.handleLocalKey(event, shortcut: codexShortcut)
         return handled ? nil : event
@@ -571,11 +679,186 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
         NSButton(title: title, target: self, action: action)
     }
 
+    private func statusBar(_ views: [NSView]) -> NSStackView {
+        let bar = NSStackView(views: views)
+        bar.edgeInsets = NSEdgeInsets(top: 6, left: 12, bottom: 6, right: 12)
+        return bar
+    }
+
+    private func setDownloadNotice(_ state: DownloadNotice, for mode: Mode) {
+        downloadNotices[mode] = state
+        if self.mode == mode { updateDownloadNotice() }
+    }
+
+    private func updateDownloadNotice() {
+        let state = downloadNotices[mode]
+        downloadBar?.isHidden = state == nil
+        switch state {
+        case .saved(let file):
+            downloadLabel.stringValue = L10n.text("Файл сохранён: %@", file.lastPathComponent)
+            revealDownloadButton?.isHidden = false
+        case .failed(let reason):
+            downloadLabel.stringValue = reason
+            revealDownloadButton?.isHidden = true
+        case nil:
+            downloadLabel.stringValue = ""
+        }
+        downloadLabel.toolTip = downloadLabel.stringValue
+    }
+
+    @objc private func revealDownload() {
+        guard case .saved(let file) = downloadNotices[mode] else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([file])
+    }
+
+    @objc private func dismissDownload() {
+        downloadNotices[mode] = nil
+        updateDownloadNotice()
+    }
+
+    @objc(askAboutSelection:userData:error:)
+    private func askAboutSelection(
+        _ pasteboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>?
+    ) {
+        guard let selection = pasteboard.string(forType: .string),
+              !selection.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            error?.pointee = L10n.text("Выделите текст и попробуйте снова.") as NSString
+            return
+        }
+        guard !isClearingSession else {
+            error?.pointee = L10n.text("Веб-сеанс уже очищается.") as NSString
+            return
+        }
+        enqueueComposerText(selection)
+    }
+
+    private func enqueueComposerText(
+        _ text: String, sendImmediately: Bool = false, focus: Bool = true, destination: ComposerRequest.Destination? = nil
+    ) {
+        guard !isClearingSession else { return }
+        composerRequests.append(ComposerRequest(text: text, sendImmediately: sendImmediately, destination: destination))
+        if focus, panel.attachedSheet == nil, !chat.isChoosingAttachment, !isCheckingNavigation {
+            openMode(.chat)
+        }
+        guard selectionTask == nil else { return }
+        selectionTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                selectionTask = nil
+                updateSelectionNotice()
+            }
+            while !Task.isCancelled, let request = composerRequests.first {
+                await deliverComposerRequest(request)
+                guard !Task.isCancelled else { return }
+                composerRequests.removeFirst()
+            }
+        }
+        updateSelectionNotice()
+    }
+
+    private func deliverComposerRequest(_ request: ComposerRequest) async {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !Task.isCancelled, ContinuousClock.now < deadline {
+            if let destination = request.destination,
+               destination.navigationStamp != regularChat.navigationStamp || destination.url != regularChat.view.url {
+                retainComposerText(request.text, notice: .newChatUnavailable)
+                return
+            }
+            if mode == .chat, panel.isKeyWindow, panel.attachedSheet == nil, !isCheckingNavigation {
+                if request.sendImmediately {
+                    let result = await regularChat.submitExternalPrompt(request.text)
+                    guard !Task.isCancelled else { return }
+                    switch result {
+                    case .sent:
+                        return
+                    case .blocked:
+                        retainComposerText(request.text, notice: .sendBlocked)
+                        return
+                    case .insertedWithoutSending:
+                        composerNotice = .insertedWithoutSending
+                        return
+                    case .uncertain:
+                        retainComposerText(request.text, notice: .uncertainSend)
+                        return
+                    case .notReady:
+                        break
+                    }
+                } else if await regularChat.insertSelection(request.text) {
+                    return
+                }
+            }
+            do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+        }
+        if !Task.isCancelled {
+            retainComposerText(request.text, notice: request.sendImmediately ? .sendBlocked : .insertionUnavailable)
+        }
+    }
+
+    private func retainComposerText(_ text: String, notice: ComposerNotice) {
+        selectedTexts.append(text)
+        composerNotice = notice
+    }
+
+    private func updateSelectionNotice() {
+        selectionBar?.isHidden = mode != .chat || composerNotice == nil || selectionTask != nil
+        selectionLabel?.stringValue = composerNotice?.title ?? ""
+        selectionLabel?.toolTip = composerNotice?.title
+        insertSelectionButton?.isHidden = selectedTexts.isEmpty || composerNotice != .sendBlocked
+        copySelectionButton?.isHidden = selectedTexts.isEmpty
+    }
+
+    @objc private func insertRetainedText() {
+        guard !selectedTexts.isEmpty else { return }
+        let text = selectedTexts.joined(separator: "\n\n")
+        dismissSelection()
+        enqueueComposerText(text)
+    }
+
+    @objc private func copySelection() {
+        writeToPasteboard(selectedTexts.joined(separator: "\n\n"))
+        dismissSelection()
+    }
+
+    @objc private func dismissSelection() {
+        selectedTexts.removeAll()
+        composerNotice = nil
+        updateSelectionNotice()
+    }
+
+    private func writeToPasteboard(_ text: String) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+    }
+
     private var canHideFromShortcut: Bool {
         NSApp.isActive && panel.isKeyWindow && panel.isVisible && !visibilityAnimation.isConcealing
     }
 
     private func togglePanel() {
+        if !extraPanels.isEmpty {
+            guard !isClearingSession else { return }
+            if panel.attachedSheet != nil || chat.isChoosingAttachment {
+                showExtraPanels()
+                showPanel(focusChat: false)
+                return
+            }
+            if let busyPanel = extraPanels.first(where: \.isBusy) {
+                showPanel(focusChat: false)
+                showExtraPanels(focusing: busyPanel)
+                return
+            }
+            if (canHideFromShortcut || (NSApp.isActive && focusedExtraPanel != nil)),
+                      panel.isVisible, !visibilityAnimation.isConcealing,
+                      extraPanels.allSatisfy({ $0.isVisible && !$0.isConcealing }) {
+                if focusedExtraPanel != nil { panel.makeKeyAndOrderFront(nil) }
+                for instance in extraPanels { instance.hide() }
+                hide()
+            } else {
+                show(includeExtra: true)
+            }
+            return
+        }
         if mode != .chat {
             openMode(.chat, fromShortcut: true)
         } else if canHideFromShortcut {
@@ -586,6 +869,17 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     private func toggleCodexPanel() {
+        guard !isClearingSession else { return }
+        if NSApp.isActive, let instance = focusedExtraPanel {
+            guard instance.canChangeMode else { return }
+            if mode == .codex, !instance.isConcealing {
+                instance.hide { [weak self] in self?.focusAfterClosingExtra() }
+            } else {
+                guard changeMode(to: .codex) else { return }
+                if instance.isConcealing { showExtraPanel(instance, focus: true) }
+            }
+            return
+        }
         if mode == .codex, canHideFromShortcut, panel.attachedSheet == nil, !chat.isChoosingAttachment {
             hide()
         } else {
@@ -594,12 +888,17 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     @objc private func show() {
+        show(includeExtra: false)
+    }
+
+    private func show(includeExtra: Bool) {
         let minutes = defaults.integer(forKey: "resetMinutes")
         guard !isCheckingReset else { return }
         let cursor = NSEvent.mouseLocation
         guard !panel.isVisible, minutes > 0, let hiddenAt,
               Date().timeIntervalSince(hiddenAt) >= TimeInterval(minutes * 60) else {
             showPanel(cursor: cursor)
+            if includeExtra { showExtraPanels() }
             return
         }
         isCheckingReset = true
@@ -611,14 +910,97 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
             guard page === chat, !panel.isVisible, !isClearingSession else { return }
             if shouldReset { page.load(mode.homeURL) }
             showPanel(cursor: cursor)
+            if includeExtra { showExtraPanels() }
         }
     }
 
-    private func showPanel(focusChat: Bool = true, cursor: NSPoint = NSEvent.mouseLocation) {
-        if let front = NSWorkspace.shared.frontmostApplication,
-           front.processIdentifier != ProcessInfo.processInfo.processIdentifier {
-            previousApp = front
+    private func showExtraPanels(focusing focused: ExtraChatPanel? = nil) {
+        for instance in extraPanels where instance !== focused {
+            showExtraPanel(instance, focus: false)
         }
+        if let focused { showExtraPanel(focused, focus: true) }
+    }
+
+    private func showExtraPanel(_ instance: ExtraChatPanel, focus: Bool) {
+        let reposition = !placement.settings.rememberPosition && !instance.isVisible
+        instance.show(nextTo: frameBeforeExpansion ?? panel.frame, focus: focus, reposition: reposition)
+    }
+
+    private var canOpenNewInstance: Bool {
+        guard !isClearingSession else { return false }
+        if let source = focusedExtraPanel { return !source.isBusy }
+        return panel.attachedSheet == nil && !chat.isChoosingAttachment
+    }
+
+    @objc private func openNewInstance() {
+        guard canOpenNewInstance else { return }
+        let parent = focusedExtraPanel
+        if parent == nil, !panel.isVisible || !NSApp.isActive { showPanel(focusChat: false) }
+        let parentFrame = parent?.frame ?? panel.frame
+        let number = (extraPanels.map(\.number).max() ?? 0) + 1
+        let extra = ExtraChatPanel(
+            number: number,
+            dataStore: regularChat.view.configuration.websiteDataStore,
+            language: renderedLanguage,
+            controlsPlacement: controlsPlacement,
+            panelActionTarget: self,
+            switchModeAction: #selector(switchPanelMode),
+            newInstanceAction: #selector(openNewInstance),
+            moreMenu: makePanelMenu(instanceNumber: number),
+            onClose: { [weak self] in
+                guard let self else { return }
+                extraPanels.removeAll { $0.number == number }
+                if NSApp.isActive, NSApp.keyWindow == nil { focusAfterClosingExtra() }
+            },
+            onHide: { [weak self] in self?.focusAfterClosingExtra() }
+        )
+        extra.runKeyEquivalent = { [weak self] event in self?.runCommand(for: event) ?? false }
+        extra.neighboringFrames = { [weak self] in
+            guard let self else { return [] }
+            var frames = extraPanels.filter { $0.number != number && $0.isVisible && !$0.isConcealing }.map(\.frame)
+            if panel.isVisible, !visibilityAnimation.isConcealing { frames.insert(panel.frame, at: 0) }
+            return frames
+        }
+        extra.screenSnapFrame = { [weak self] frame, excluded in
+            self?.placement.snapFrame(for: frame, excluding: excluded)
+        }
+        extra.animationSettings = { [weak self] in self?.animationSettings ?? PanelAnimationSettings() }
+        extra.canNavigate = { [weak self] in self?.isClearingSession == false }
+        extra.prepareNewChat = { [weak self] in self?.changeMode(to: .chat) == true }
+        extra.onSiteCodexModeChange = { [weak self] isCodex in self?.updateSiteMode(isCodex) }
+        extra.resetMinutes = { [weak self] in self?.defaults.integer(forKey: "resetMinutes") ?? 0 }
+        extra.onRememberSize = { [weak self] size in
+            guard let self, placement.settings.rememberSize else { return }
+            storePanelSize(size, fromInstance: number)
+        }
+        extraPanels.append(extra)
+        extra.setCodexMode(mode == .codex)
+        extra.setSiteCodexModeIndicator(siteCodexMode)
+        updateRailShortcutHints()
+        extra.show(nextTo: parentFrame, focus: true, reposition: true)
+    }
+
+    private func focusAfterClosingExtra() {
+        if panel.isVisible, !visibilityAnimation.isConcealing {
+            showPanel()
+        } else if let other = extraPanels.reversed().first(where: { $0.isVisible && !$0.isConcealing }) {
+            showExtraPanel(other, focus: true)
+        } else if let app = lastActiveExternalApp, !app.isTerminated {
+            if #available(macOS 14, *) { NSApp.yieldActivation(to: app) }
+            app.activate(options: [])
+        }
+    }
+
+    @objc private func workspaceDidActivateApplication(_ notification: Notification) {
+        rememberExternalApp(notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)
+    }
+
+    private func rememberExternalApp(_ application: NSRunningApplication?) {
+        guard let application, application.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+        lastActiveExternalApp = application
+    }
+
+    private func showPanel(focusChat: Bool = true, cursor: NSPoint = NSEvent.mouseLocation) {
         hiddenAt = nil
         if !panel.isVisible {
             applyFrame(placement.frameForShowing(cursor: cursor, fallback: panel.frame))
@@ -629,12 +1011,7 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
             sheet.makeKeyAndOrderFront(nil)
             return
         }
-        let animation = animationSettings
-        visibilityAnimation.reveal(
-            panel, style: animation.style, direction: animation.direction,
-            durationMilliseconds: animation.timing.revealMilliseconds,
-            reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        )
+        visibilityAnimation.reveal(panel, settings: animationSettings)
         panel.makeKeyAndOrderFront(nil)
         chat.refreshPageLanguage()
         settings?.setCanRememberCurrentSize(true)
@@ -648,23 +1025,18 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
         guard panel.isVisible, !visibilityAnimation.isConcealing, !chat.focusOpenFilePanel() else { return }
         cancelPanelDrag()
         let hadFocus = panel.isKeyWindow
-        let animation = animationSettings
-        visibilityAnimation.conceal(
-            panel, style: animation.style, direction: animation.direction,
-            durationMilliseconds: animation.timing.concealMilliseconds,
-            reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        ) { [weak self] in
+        visibilityAnimation.conceal(panel, settings: animationSettings) { [weak self] in
             guard let self else { return }
-            let restoreFocus = hadFocus && panel.isKeyWindow && NSApp.isActive
+            let appToRestore = hadFocus && panel.isKeyWindow && NSApp.isActive ? lastActiveExternalApp : nil
             hiddenAt = Date()
             panel.orderOut(nil)
-            settings?.setCanRememberCurrentSize(false)
+            settings?.setCanRememberCurrentSize(extraPanels.contains(where: \.isVisible))
             finishExpansion()
-            if restoreFocus, let previousApp, !previousApp.isTerminated {
+            if let appToRestore, !appToRestore.isTerminated, !appToRestore.isActive {
                 if #available(macOS 14, *) {
-                    NSApp.yieldActivation(to: previousApp)
+                    NSApp.yieldActivation(to: appToRestore)
                 }
-                previousApp.activate(options: [])
+                appToRestore.activate(options: [])
             }
         }
     }
@@ -672,6 +1044,8 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
     @objc private func closeCurrentWindow() {
         if let window = settings?.window, NSApp.keyWindow === window {
             settings?.close()
+        } else if let extraPanel = focusedExtraPanel {
+            extraPanel.requestClose()
         } else if panel.attachedSheet == nil {
             hide()
         }
@@ -706,6 +1080,9 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
         if panel.isVisible, !isApplyingFrame, frameBeforeExpansion == nil {
             if placement.didResize(to: panel.frame) {
                 settings?.updatePlacement(placement.settings)
+                for instance in extraPanels {
+                    instance.applyConfiguredSize(placement.settings.size, preservingExpansion: true)
+                }
             }
         }
     }
@@ -722,7 +1099,8 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
             let frame = panel.frame
             let canSnap = frameBeforeExpansion == nil
             panelDrag = PanelDrag(frame: frame, pointer: pointer, canSnap: canSnap,
-                                  startingSnapFrame: canSnap ? placement.snapFrame(for: frame) : nil)
+                                  startingSnapFrame: canSnap ? placement.snapFrame(for: frame) : nil,
+                                  startingAdjacentFrame: canSnap ? adjacentFrame(for: frame) : nil)
             return
         }
 
@@ -733,36 +1111,35 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
             panelDrag = drag
             guard drag.moved else { return }
             applyFrame(frame)
-            let target = drag.canSnap ? placement.snapFrame(for: frame, excluding: drag.startingSnapFrame) : nil
-            showSnapPreview(at: target)
+            snapPreview.show(snapTarget(for: frame, drag: drag))
         } else if event.type == .leftMouseUp {
             cancelPanelDrag()
             guard drag.moved else { return }
-            let target = drag.canSnap ? placement.snapFrame(for: frame, excluding: drag.startingSnapFrame) : nil
+            let target = snapTarget(for: frame, drag: drag)
             let animateSnap = target != nil && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             applyFrame(target ?? frame, animated: animateSnap)
             if frameBeforeExpansion == nil { placement.didMove(to: panel.frame) }
         }
     }
 
-    private func showSnapPreview(at frame: NSRect?) {
-        guard frame != previewedSnapFrame else { return }
-        previewedSnapFrame = frame
-        guard let frame else {
-            snapPreview.orderOut(nil)
-            return
-        }
-        panel.effectiveAppearance.performAsCurrentDrawingAppearance {
-            snapPreview.contentView?.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.13).cgColor
-            snapPreview.contentView?.layer?.borderColor = NSColor.labelColor.withAlphaComponent(0.32).cgColor
-        }
-        snapPreview.setFrame(frame, display: true)
-        snapPreview.order(.below, relativeTo: panel.windowNumber)
+    private func adjacentFrame(for frame: NSRect, excluding excluded: NSRect? = nil) -> NSRect? {
+        let neighbors = extraPanels.filter { $0.isVisible && !$0.isConcealing }.map(\.frame)
+        return PanelAdjacentSnap.nearestFrame(for: frame, beside: neighbors, excluding: excluded)
+    }
+
+    private func snapTarget(for frame: NSRect, drag: PanelDrag) -> NSRect? {
+        guard drag.canSnap else { return nil }
+        let screenTarget = placement.snapFrame(for: frame, excluding: drag.startingSnapFrame)
+        guard let adjacent = adjacentFrame(for: frame, excluding: drag.startingAdjacentFrame) else { return screenTarget }
+        guard let screenTarget else { return adjacent }
+        let screenDistance = hypot(screenTarget.minX - frame.minX, screenTarget.minY - frame.minY)
+        let adjacentDistance = hypot(adjacent.minX - frame.minX, adjacent.minY - frame.minY)
+        return adjacentDistance <= screenDistance ? adjacent : screenTarget
     }
 
     private func cancelPanelDrag() {
         panelDrag = nil
-        showSnapPreview(at: nil)
+        snapPreview.show(nil)
     }
 
     private func finishExpansion() {
@@ -771,6 +1148,10 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     @objc private func toggleExpanded() {
+        if let extraPanel = focusedExtraPanel {
+            extraPanel.requestToggleExpanded()
+            return
+        }
         guard panel.isVisible, panel.attachedSheet == nil else { return }
         cancelPanelDrag()
         if let frame = frameBeforeExpansion {
@@ -784,49 +1165,83 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     @objc private func resetPanelSize() {
-        guard panel.isVisible, panel.attachedSheet == nil else { return }
+        let focused = focusedExtraPanel
+        guard panel.isVisible || focused?.isVisible == true,
+              panel.attachedSheet == nil, focused?.isBusy != true else { return }
         placement.settings.size = WindowPlacement.defaultSize
         settings?.updatePlacement(placement.settings)
-        resizePanel(to: WindowPlacement.defaultSize)
+        if panel.isVisible { resizePanel(to: WindowPlacement.defaultSize, preservingExpansion: focused != nil) }
+        for instance in extraPanels {
+            instance.applyConfiguredSize(WindowPlacement.defaultSize, preservingExpansion: instance !== focused)
+        }
     }
 
-    private func resizePanel(to size: NSSize) {
+    private func resizePanel(to size: NSSize, preservingExpansion: Bool = false) {
         let previous = frameBeforeExpansion ?? panel.frame
-        finishExpansion()
         let resized = placement.frameForResizing(previous, to: size)
+        if preservingExpansion, frameBeforeExpansion != nil {
+            frameBeforeExpansion = resized
+            return
+        }
+        finishExpansion()
         applyFrame(resized)
         placement.didMove(to: resized)
     }
 
     private func updateWindowPlacement(_ updated: WindowPlacementSettings) {
-        let sizeChanged = updated.size != placement.settings.size
+        let previous = placement.settings
         placement.settings = updated
-        if sizeChanged, panel.isVisible {
-            resizePanel(to: updated.size)
+        if updated.size != previous.size {
+            if panel.isVisible { resizePanel(to: updated.size) }
+            for instance in extraPanels { instance.applyConfiguredSize(updated.size) }
+        }
+        if updated.screen != previous.screen || updated.anchor != previous.anchor ||
+            updated.horizontalInset != previous.horizontalInset || updated.verticalInset != previous.verticalInset ||
+            updated.rememberPosition != previous.rememberPosition {
+            for instance in extraPanels { instance.invalidatePlacement() }
         }
     }
 
     private func rememberCurrentPanelSize() {
-        guard panel.isVisible else { return }
-        let frame = panel.frame
+        let remembered = extraPanels.first { $0.number == rememberSizeFromInstance && $0.isVisible }
+        let source = remembered ?? (panel.isVisible ? nil : extraPanels.first(where: \.isVisible))
+        if let source {
+            storePanelSize(source.frame.size, fromInstance: source.number)
+        } else if panel.isVisible {
+            storePanelSize(panel.frame.size)
+        }
+    }
+
+    private func storePanelSize(_ size: NSSize, fromInstance: Int? = nil) {
         let minimum = WindowPlacement.minimumSize
-        placement.settings.size = NSSize(
-            width: max(frame.width.rounded(), minimum.width),
-            height: max(frame.height.rounded(), minimum.height)
+        let savedSize = NSSize(
+            width: max(size.width.rounded(), minimum.width),
+            height: max(size.height.rounded(), minimum.height)
         )
+        placement.settings.size = savedSize
         settings?.updatePlacement(placement.settings)
+        if fromInstance != nil, panel.isVisible { resizePanel(to: savedSize, preservingExpansion: true) }
+        for instance in extraPanels where instance.number != fromInstance {
+            instance.applyConfiguredSize(savedSize, preservingExpansion: true)
+        }
     }
 
     @objc private func goBack() {
+        if let extraPanel = focusedExtraPanel {
+            extraPanel.requestBack()
+            return
+        }
         guard chat.canGoBack, !isClearingSession, panel.attachedSheet == nil else { return }
-        if !panel.isVisible { showPanel(focusChat: false) }
-        chat.goBack()
+        navigatePreservingDraft(in: chat) { self.chat.goBack() }
     }
 
     @objc private func goForward() {
+        if let extraPanel = focusedExtraPanel {
+            extraPanel.requestForward()
+            return
+        }
         guard chat.canGoForward, !isClearingSession, panel.attachedSheet == nil else { return }
-        if !panel.isVisible { showPanel(focusChat: false) }
-        chat.goForward()
+        navigatePreservingDraft(in: chat) { self.chat.goForward() }
     }
 
     private func applyFrame(_ frame: NSRect, animated: Bool = false) {
@@ -837,9 +1252,15 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     @objc private func retry() {
-        guard !isClearingSession else { return }
-        noticeBar?.isHidden = true
-        chat.retry()
+        if let extraPanel = focusedExtraPanel {
+            extraPanel.requestReload()
+            return
+        }
+        navigatePreservingDraft(in: chat) {
+            self.chatNotices[self.mode] = nil
+            self.updateModeAppearance()
+            self.chat.retry()
+        }
     }
 
     @objc private func quit() {
@@ -847,11 +1268,76 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     @objc private func newChat() {
+        if let extraPanel = focusedExtraPanel {
+            extraPanel.requestNewChat()
+            return
+        }
+        openConversation(ChatWebView.homeURL, startsNewChat: true)
+    }
+
+    private func openConversation(_ address: URL, startsNewChat: Bool = false, prompt: ComposerRequest? = nil) {
         guard !isClearingSession, panel.attachedSheet == nil, !chat.isChoosingAttachment else { return }
-        selectMode(.chat)
-        loadedModes.insert(.chat)
-        chat.load(ChatWebView.homeURL)
-        showPanel()
+        if !startsNewChat, regularChat.conversationURL == address {
+            openMode(.chat)
+            return
+        }
+        navigatePreservingDraft(in: regularChat, targetMode: .chat) {
+            self.loadedModes.insert(.chat)
+            if let prompt {
+                self.regularChat.load(address) { [weak self] loaded in
+                    guard let self, !isClearingSession else { return }
+                    if loaded {
+                        let destination = ComposerRequest.Destination(
+                            url: regularChat.view.url, navigationStamp: regularChat.navigationStamp
+                        )
+                        enqueueComposerText(prompt.text, sendImmediately: prompt.sendImmediately,
+                                            focus: false, destination: destination)
+                    } else {
+                        retainComposerText(prompt.text, notice: .newChatUnavailable)
+                        updateSelectionNotice()
+                    }
+                }
+            } else {
+                self.regularChat.load(address)
+            }
+        }
+    }
+
+    private func navigatePreservingDraft(
+        in page: ChatWebView, targetMode: Mode? = nil, perform: @escaping @MainActor () -> Void
+    ) {
+        guard !isClearingSession, !isCheckingNavigation, panel.attachedSheet == nil,
+              !chat.isChoosingAttachment, !page.isChoosingAttachment else { return }
+        let currentMode = mode
+        let originalView = page.view
+        let originalURL = page.view.url
+        isCheckingNavigation = true
+        Task { [weak self] in
+            guard let self else { return }
+            let hasDraft = await page.hasUnsavedWork()
+            isCheckingNavigation = false
+            guard mode == currentMode, !isClearingSession, panel.attachedSheet == nil, !chat.isChoosingAttachment,
+                  !page.isChoosingAttachment, page.view === originalView, page.view.url == originalURL else { return }
+            if let targetMode, !changeMode(to: targetMode, load: false) { return }
+            if !hasDraft {
+                perform()
+                showPanel()
+                return
+            }
+            showPanel(focusChat: false)
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = L10n.text("Покинуть текущую страницу?")
+            alert.informativeText = L10n.text("В текущем чате есть черновик, вложение или незавершённый ответ. При переходе они могут пропасть.")
+            alert.addButton(withTitle: L10n.text("Остаться")).keyEquivalent = "\u{1B}"
+            alert.addButton(withTitle: L10n.text("Продолжить")).hasDestructiveAction = true
+            alert.beginSheetModal(for: panel) { [weak self] response in
+                guard let self, !isClearingSession, page === chat, page.view === originalView,
+                      page.view.url == originalURL else { return }
+                if response == .alertSecondButtonReturn { perform() }
+                showPanel()
+            }
+        }
     }
 
     @objc private func openChatMode() {
@@ -859,11 +1345,51 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     @objc private func openCodex() {
+        if focusedExtraPanel != nil {
+            _ = changeMode(to: .codex)
+            return
+        }
         openMode(.codex)
     }
 
     @objc private func switchPanelMode() {
-        openMode(mode == .chat ? .codex : .chat)
+        guard canChangeMode else { return }
+        let focused = focusedExtraPanel
+        let page = focused?.page ?? chat
+        let requestedMode: Mode = showsCodexMode ? .chat : .codex
+        if mode == .codex {
+            guard changeMode(to: .chat) else { return }
+            let chatPage = focused?.page ?? chat
+            Task { _ = await chatPage.setSiteCodexMode(false) }
+            if focused == nil { showPanel() }
+            return
+        }
+        isSwitchingSiteMode = true
+        Task { [weak self] in
+            let switched = await page.setSiteCodexMode(requestedMode == .codex)
+            guard let self else { return }
+            isSwitchingSiteMode = false
+            guard !isClearingSession else { return }
+            if switched {
+                updateSiteMode(requestedMode == .codex)
+            } else if changeMode(to: requestedMode), focused == nil {
+                showPanel()
+            }
+        }
+    }
+
+    private var canChangeMode: Bool {
+        !isClearingSession && !isSwitchingSiteMode && !isCheckingNavigation &&
+            panel.attachedSheet == nil && !chat.isChoosingAttachment &&
+            extraPanels.allSatisfy(\.canChangeMode)
+    }
+
+    @discardableResult
+    private func changeMode(to requestedMode: Mode, load: Bool = true) -> Bool {
+        guard !isClearingSession, requestedMode == mode || canChangeMode else { return false }
+        selectMode(requestedMode)
+        if load { loadModeIfNeeded() }
+        return true
     }
 
     private func openMode(_ requestedMode: Mode, fromShortcut: Bool = false) {
@@ -875,8 +1401,7 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
                placement.followsCursorToAnotherDisplay(from: panel.screen, cursor: cursor) {
                 applyFrame(placement.frameForShowing(cursor: cursor, fallback: panel.frame, using: panel.frame.size))
             }
-            selectMode(requestedMode)
-            loadModeIfNeeded()
+            _ = changeMode(to: requestedMode)
         }
         showPanel()
     }
@@ -896,54 +1421,51 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
             guard let self, response == .alertFirstButtonReturn else { return }
             if let url = URL(string: address.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)),
                let conversation = ChatWebView.conversationURL(from: url) {
-                selectMode(.chat)
-                loadedModes.insert(.chat)
-                chat.load(conversation)
-                showPanel()
+                openConversation(conversation)
             } else {
                 presentMessage(L10n.text("Нужна ссылка на разговор"), detail: L10n.text("Вставьте прямой адрес разговора на chatgpt.com."))
             }
         }
     }
 
-    @objc private func openInBrowser() {
-        if let address = chat.conversationURL {
+    @objc private func openInBrowser(_ item: NSMenuItem) {
+        if !isClearingSession, let address = conversationPage(for: item)?.conversationURL {
             ChatWebView.openInDefaultBrowser(address)
         }
     }
 
-    @objc private func copyConversationLink() {
-        guard !isClearingSession, panel.attachedSheet == nil, let address = chat.conversationURL else { return }
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(address.absoluteString, forType: .string)
+    @objc private func copyConversationLink(_ item: NSMenuItem) {
+        guard !isClearingSession, let page = conversationPage(for: item),
+              page.view.window?.attachedSheet == nil, let address = page.conversationURL else { return }
+        writeToPasteboard(address.absoluteString)
     }
 
-    @objc private func openInNativeChatGPT() {
-        guard !isClearingSession, panel.attachedSheet == nil, let address = chat.conversationURL else { return }
-        refreshNativeChatGPT()
-        guard let nativeChatGPT else {
+    @objc private func openInNativeChatGPT(_ item: NSMenuItem) {
+        guard !isClearingSession, let page = conversationPage(for: item),
+              let window = page.view.window, window.attachedSheet == nil,
+              let address = page.conversationURL else { return }
+        guard let nativeChatGPT = NativeChatGPT.installedApplication() else {
             ChatWebView.openInDefaultBrowser(address)
             return
         }
-        Task { [weak self] in
+        Task { [weak self, weak window] in
             do {
                 try await nativeChatGPT.openConversation(address)
             } catch {
-                self?.showNativeChatGPTFallback(for: address, reason: error.localizedDescription)
+                guard let window else { return }
+                self?.showNativeChatGPTFallback(for: address, reason: error.localizedDescription, in: window)
             }
         }
     }
 
-    private func showNativeChatGPTFallback(for address: URL, reason: String) {
-        guard panel.attachedSheet == nil else { return }
-        showPanel(focusChat: false)
+    private func showNativeChatGPTFallback(for address: URL, reason: String, in window: NSWindow) {
+        guard window.isVisible, window.attachedSheet == nil else { return }
         let alert = NSAlert()
         alert.messageText = L10n.text("Не удалось открыть разговор в ChatGPT")
         alert.informativeText = reason
         alert.addButton(withTitle: L10n.text("Открыть в браузере"))
         alert.addButton(withTitle: L10n.text("Закрыть")).keyEquivalent = "\u{1B}"
-        alert.beginSheetModal(for: panel) { response in
+        alert.beginSheetModal(for: window) { response in
             if response == .alertFirstButtonReturn {
                 ChatWebView.openInDefaultBrowser(address)
             }
@@ -951,7 +1473,8 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     @objc private func confirmClearSession() {
-        guard !isClearingSession, panel.attachedSheet == nil, !chat.isChoosingAttachment else { return }
+        guard !isClearingSession, panel.attachedSheet == nil, !chat.isChoosingAttachment,
+              !extraPanels.contains(where: \.isBusy) else { return }
         showPanel(focusChat: false)
         let alert = NSAlert()
         alert.alertStyle = .warning
@@ -963,20 +1486,26 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
         alert.beginSheetModal(for: panel) { [weak self] response in
             guard let self, response == .alertSecondButtonReturn else { return }
             isClearingSession = true
-            updateConversationButtons()
+            selectionTask?.cancel()
+            composerRequests.removeAll()
+            dismissSelection()
             Task { [weak self] in
                 guard let self else { return }
-                defer {
-                    isClearingSession = false
-                    updateConversationButtons()
-                }
+                defer { isClearingSession = false }
                 do {
                     selectMode(.chat)
-                    try await regularChat.clearWebSession(including: codexChat)
+                    try await regularChat.clearWebSession(
+                        including: codexChat,
+                        extras: extraPanels.map(\.regularPage),
+                        otherModePages: extraPanels.compactMap(\.codexPage)
+                    )
+                    for instance in extraPanels { instance.resetModeAfterSessionClear() }
+                    siteCodexMode = false
                     defaults.removeObject(forKey: Mode.chat.savedPageKey)
                     defaults.removeObject(forKey: Mode.codex.savedPageKey)
                     loadedModes = [.chat]
                     chatNotices.removeAll()
+                    downloadNotices.removeAll()
                     updateModeAppearance()
                 } catch {
                     presentMessage(L10n.text("Не удалось очистить веб-сеанс"), detail: error.localizedDescription)
@@ -986,6 +1515,9 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     @objc private func openSettings() {
+        if settings?.window?.isKeyWindow != true {
+            rememberSizeFromInstance = focusedExtraPanel?.number
+        }
         if settings == nil {
             settings = SettingsWindow(
                 defaults: defaults,
@@ -998,6 +1530,7 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
                 onControlsPlacementChange: { [weak self] placement in
                     self?.defaults.set(placement.rawValue, forKey: "panelControlsPlacement")
                     self?.panelContent?.setControlsPlacement(placement)
+                    for instance in self?.extraPanels ?? [] { instance.setControlsPlacement(placement) }
                 },
                 animationSettings: animationSettings,
                 onAnimationChange: { [weak self] updated in
@@ -1023,7 +1556,7 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
                 return hotkey.handleLocalKey(event) || codexHotkey.handleLocalKey(event)
             }
         }
-        settings?.setCanRememberCurrentSize(panel.isVisible)
+        settings?.setCanRememberCurrentSize(panel.isVisible || extraPanels.contains(where: \.isVisible))
         updateGlobalShortcutSettings()
         activate()
         settings?.showWindow(nil)
@@ -1050,12 +1583,16 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
         renderedLanguage = L10n.effectiveLanguage
         regularChat.setInterfaceLanguage(renderedLanguage)
         codexChat?.setInterfaceLanguage(renderedLanguage)
+        for instance in extraPanels {
+            instance.setLanguage(renderedLanguage, moreMenu: makePanelMenu(instanceNumber: instance.number))
+        }
         let settingsWereVisible = settings?.window?.isVisible == true
         let settingsFrame = settings?.window?.frame
         let wasTypingInChat = panel.isKeyWindow
         settings?.close()
         settings = nil
         notice.removeFromSuperview()
+        downloadLabel.removeFromSuperview()
         chat.container.removeFromSuperview()
         configureWindow()
         panelContent?.setExpanded(frameBeforeExpansion != nil)
@@ -1173,25 +1710,5 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
         alert.informativeText = detail
         alert.addButton(withTitle: L10n.text("ОК"))
         alert.beginSheetModal(for: panel)
-    }
-}
-
-@MainActor
-private final class CompanionPanel: NSPanel {
-    var runKeyEquivalent: ((NSEvent) -> Bool)?
-    var cancelAction: (() -> Bool)?
-
-    override func animationResizeTime(_ newFrame: NSRect) -> TimeInterval {
-        0.18
-    }
-
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        runKeyEquivalent?(event) == true || super.performKeyEquivalent(with: event)
-    }
-
-    override func cancelOperation(_ sender: Any?) {
-        if cancelAction?() != true {
-            super.cancelOperation(sender)
-        }
     }
 }

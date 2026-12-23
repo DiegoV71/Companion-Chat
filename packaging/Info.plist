@@ -51,5 +51,25 @@
     <string>Companion Chat can use the camera when you choose to share a photo with ChatGPT.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Companion Chat can use the microphone when you start a voice conversation with ChatGPT.</string>
+    <key>NSServices</key>
+    <array>
+        <dict>
+            <key>NSMenuItem</key>
+            <dict>
+                <key>default</key>
+                <string>Ask Companion Chat About Selection</string>
+            </dict>
+            <key>NSMessage</key>
+            <string>askAboutSelection</string>
+            <key>NSPortName</key>
+            <string>Companion Chat</string>
+            <key>NSRequiredContext</key>
+            <dict/>
+            <key>NSSendTypes</key>
+            <array>
+                <string>public.utf8-plain-text</string>
+            </array>
+        </dict>
+    </array>
 </dict>
 </plist>

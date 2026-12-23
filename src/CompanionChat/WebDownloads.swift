@@ -1,5 +1,5 @@
-import AppKit
 import Darwin
+import Foundation
 import WebKit
 
 @MainActor
@@ -18,10 +18,12 @@ final class WebDownloads: NSObject, WKDownloadDelegate {
     }
 
     private let onFailure: (String) -> Void
+    private let onSuccess: (URL) -> Void
     private var transfers: [ObjectIdentifier: Transfer] = [:]
 
-    init(onFailure: @escaping (String) -> Void) {
+    init(onFailure: @escaping (String) -> Void, onSuccess: @escaping (URL) -> Void) {
         self.onFailure = onFailure
+        self.onSuccess = onSuccess
     }
 
     func begin(_ download: WKDownload) {
@@ -77,7 +79,7 @@ final class WebDownloads: NSObject, WKDownloadDelegate {
         do {
             let file = try Self.publish(destination.temporaryFile, in: destination.downloads,
                                         filename: destination.filename)
-            NSWorkspace.shared.activateFileViewerSelecting([file])
+            onSuccess(file)
         } catch {
             onFailure(L10n.text("Не удалось сохранить файл в папку «Загрузки»."))
         }
