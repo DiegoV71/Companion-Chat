@@ -34,3 +34,14 @@ embed_sparkle() {
         -c 'Add :SUAllowsPackageUpdates bool false' \
         "$plist"
 }
+
+embed_lottie() {
+    local binary_directory="$1"
+    local bundle="$2"
+    local checkout="$3"
+    local resources="$bundle/Contents/Resources"
+
+    /usr/bin/ditto "$binary_directory/Lottie.framework" "$bundle/Contents/Frameworks/Lottie.framework"
+    /usr/bin/codesign --force --sign - "$bundle/Contents/Frameworks/Lottie.framework"
+    /usr/bin/install -m 644 "$checkout/LICENSE" "$resources/Lottie-LICENSE.txt"
+}

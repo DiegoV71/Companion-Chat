@@ -30,9 +30,11 @@ mkdir -p -- "$staged_bundle/Contents/MacOS"
     "$project_root/packaging/Brand/CompanionChat.icns" \
     "$project_root/packaging/Brand/CompanionChatMenu.png" \
     "$project_root/packaging/Brand/CompanionChatMenu@2x.png" \
+    "$project_root/packaging/Brand/companion-chat-loader.json" \
     "$staged_bundle/Contents/Resources"
 
 embed_sparkle "$binary_directory" "$staged_bundle" "$project_root/.build/artifacts/sparkle/Sparkle"
+embed_lottie "$binary_directory" "$staged_bundle" "$project_root/.build/checkouts/lottie-spm"
 /usr/bin/plutil -lint "$staged_bundle/Contents/Info.plist" >&2
 /usr/bin/codesign --force --sign - "$staged_bundle"
 /usr/bin/codesign --verify --deep --strict "$staged_bundle"

@@ -6,11 +6,29 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
     nonisolated static let homeURL = URL(string: "https://chatgpt.com/")!
     nonisolated static let codexURL = URL(string: "https://chatgpt.com/codex/cloud")!
 
-    let container = NSView()
+    enum ExternalPromptResult: String {
+        case sent
+        case notReady
+        case blocked
+        case insertedWithoutSending
+        case uncertain
+    }
+
+    private struct NavigationCompletion {
+        let navigation: WKNavigation
+        let destination: URL
+        let callback: (Bool) -> Void
+    }
+
+    let container = ChatPageContainer()
     private(set) var view: WKWebView
+    private(set) var navigationStamp = UUID()
     var onFailure: ((String) -> Void)?
+    var onDownloadFailure: ((String) -> Void)?
+    var onDownloadSuccess: ((URL) -> Void)?
     var onLoad: (() -> Void)?
     var onConversationURLChange: ((URL?) -> Void)?
+    var onSiteCodexModeChange: ((Bool) -> Void)?
     var onUnhandledEscape: (() -> Void)?
     var onPageColorsChange: ((ChatPageColors?) -> Void)?
     var isChoosingAttachment: Bool { openFilePanel != nil }
@@ -27,7 +45,19 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
     private var recovery = WebProcessRecovery()
     private var pendingRecovery: Task<Void, Never>?
     private var isClearingSession = false
-    private lazy var downloads = WebDownloads { [weak self] message in self?.onFailure?(message) }
+    private var isDiscarded = false
+    private var hasPresentedPage = false
+    private var initialNavigation: WKNavigation?
+    private var navigationCompletion: NavigationCompletion?
+    private var firstPaintToken: UUID?
+    private var firstPaintDeadline: Task<Void, Never>?
+    private var firstPaintSnapshotRequested = false
+    private var firstPaintAppearanceDeadline: ContinuousClock.Instant?
+    private var pendingPageColors: ChatPageColors?
+    private lazy var downloads = WebDownloads(
+        onFailure: { [weak self] message in self?.onDownloadFailure?(message) },
+        onSuccess: { [weak self] url in self?.onDownloadSuccess?(url) }
+    )
 
     private static let chatHosts: Set<String> = ["chatgpt.com", "www.chatgpt.com"]
     private static let signInHosts: Set<String> = [
@@ -57,7 +87,22 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
         configuration.userContentController.addUserScript(WKUserScript(
             source: ChatPageColors.script, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient
         ))
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: ChatScrollbarStyle.script + "\n" + ChatTranscriptScrollbar.script,
+            injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient
+        ))
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: ChatSiteMode.script, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient
+        ))
         return WKWebView(frame: .zero, configuration: configuration)
+    }
+
+    func setSiteCodexMode(_ enabled: Bool) async -> Bool {
+        guard !isClearingSession, let url = view.url, Self.isChatURL(url) else { return false }
+        return (try? await view.callAsyncJavaScript(
+            "return globalThis.companionChatSetSiteMode?.(enabled) ?? false;",
+            arguments: ["enabled": enabled], in: nil, contentWorld: .defaultClient
+        )) as? Bool == true
     }
 
     private func mountWebView() {
@@ -77,7 +122,7 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
             view.configuration.userContentController.add(pageMessages, contentWorld: .defaultClient, name: name)
         }
         view.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(view)
+        container.addWebContent(view)
         NSLayoutConstraint.activate([
             view.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             view.trailingAnchor.constraint(equalTo: container.trailingAnchor),
@@ -86,17 +131,45 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
         ])
     }
 
-    func load(_ url: URL) {
-        guard Self.isChatURL(url), !isClearingSession else { return }
+    func load(_ url: URL, onCompletion: ((Bool) -> Void)? = nil) {
+        guard Self.isChatURL(url), !isClearingSession else {
+            onCompletion?(false)
+            return
+        }
         cancelRecovery()
         recovery.reset()
-        navigate(to: url)
+        navigate(to: url, onCompletion: onCompletion)
     }
 
-    private func navigate(to url: URL) {
+    private func navigate(to url: URL, onCompletion: ((Bool) -> Void)? = nil) {
+        invalidateNavigation()
         failedChatURL = nil
         lastChatURL = url
-        view.load(URLRequest(url: url))
+        beginInitialLoadIfNeeded()
+        let navigation = view.load(URLRequest(url: url))
+        guard let onCompletion else { return }
+        guard let navigation else {
+            onCompletion(false)
+            return
+        }
+        navigationCompletion = NavigationCompletion(navigation: navigation, destination: url, callback: onCompletion)
+    }
+
+    private func finishNavigationCompletion(success: Bool) {
+        guard let completion = navigationCompletion else { return }
+        navigationCompletion = nil
+        completion.callback(success)
+    }
+
+    private func invalidateNavigation() {
+        navigationStamp = UUID()
+        finishNavigationCompletion(success: false)
+    }
+
+    private func cancelNavigationCompletion(unless navigation: WKNavigation?) {
+        if let completion = navigationCompletion, completion.navigation !== navigation {
+            finishNavigationCompletion(success: false)
+        }
     }
 
     func retry() {
@@ -104,6 +177,8 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
         cancelRecovery()
         recovery.reset()
         if failedChatURL == nil, let url = view.url, Self.isAllowedURL(url) {
+            invalidateNavigation()
+            beginInitialLoadIfNeeded()
             view.reload()
         } else {
             navigate(to: failedChatURL ?? lastChatURL)
@@ -116,17 +191,135 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
     func goBack() {
         guard canGoBack else { return }
         cancelRecovery()
+        invalidateNavigation()
+        beginInitialLoadIfNeeded()
         view.goBack()
     }
 
     func goForward() {
         guard canGoForward else { return }
         cancelRecovery()
+        invalidateNavigation()
+        beginInitialLoadIfNeeded()
         view.goForward()
     }
 
-    func clearWebSession(including other: ChatWebView? = nil) async throws {
-        let pages = [self] + (other.map { [$0] } ?? [])
+    private func beginInitialLoadIfNeeded() {
+        guard !hasPresentedPage else { return }
+        cancelFirstPaintWait()
+        initialNavigation = nil
+        pendingPageColors = nil
+        container.setLoadingState(.loading)
+    }
+
+    private func cancelFirstPaintWait() {
+        firstPaintToken = nil
+        firstPaintDeadline?.cancel()
+        firstPaintDeadline = nil
+        firstPaintSnapshotRequested = false
+        firstPaintAppearanceDeadline = nil
+    }
+
+    private func waitForFirstPaint(in webView: WKWebView, navigation: WKNavigation?) {
+        guard !hasPresentedPage, initialNavigation === navigation else { return }
+        cancelFirstPaintWait()
+        let token = UUID()
+        firstPaintToken = token
+        firstPaintAppearanceDeadline = .now.advanced(by: .milliseconds(850))
+        firstPaintDeadline = Task { [weak self, weak webView] in
+            do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
+            guard let webView else { return }
+            self?.requestFirstPaintSnapshot(in: webView, token: token)
+        }
+        // A finished navigation can still be waiting for WebKit to deliver its first frame.
+        // Start the snapshot from a native deadline if a hidden window pauses animation frames.
+        let script = """
+        return await new Promise(resolve => {
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)));
+        });
+        """
+        webView.callAsyncJavaScript(script, arguments: [:], in: nil, in: .defaultClient) { [weak self, weak webView] result in
+            guard let webView, case .success(let value) = result, value as? Bool == true else { return }
+            self?.requestFirstPaintSnapshot(in: webView, token: token)
+        }
+    }
+
+    private func requestFirstPaintSnapshot(in webView: WKWebView, token: UUID) {
+        guard isAwaitingFirstPaint(in: webView, token: token), !firstPaintSnapshotRequested else { return }
+        firstPaintSnapshotRequested = true
+        firstPaintDeadline?.cancel()
+        firstPaintDeadline = nil
+        snapshotFirstPaint(in: webView, token: token, retry: true)
+    }
+
+    private func snapshotFirstPaint(in webView: WKWebView, token: UUID, retry: Bool) {
+        let configuration = WKSnapshotConfiguration()
+        configuration.afterScreenUpdates = true
+        configuration.snapshotWidth = 16
+        webView.takeSnapshot(with: configuration) { [weak self, weak webView] image, _ in
+            guard let self, let webView, isAwaitingFirstPaint(in: webView, token: token) else { return }
+            let incompleteAppearance = image.map { self.needsAppearanceRetry(for: $0, in: webView) } ?? false
+            if incompleteAppearance || (image == nil && retry) {
+                retryFirstPaintSnapshot(in: webView, token: token, retryOnFailure: image != nil && retry)
+                return
+            }
+            // If WebKit cannot take a snapshot, its themed backing color remains beneath the page.
+            presentFirstPage()
+        }
+    }
+
+    private func retryFirstPaintSnapshot(in webView: WKWebView, token: UUID, retryOnFailure: Bool) {
+        firstPaintDeadline = Task { [weak self, weak webView] in
+            do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
+            guard let self, let webView, isAwaitingFirstPaint(in: webView, token: token) else { return }
+            snapshotFirstPaint(in: webView, token: token, retry: retryOnFailure)
+        }
+    }
+
+    private func needsAppearanceRetry(for image: NSImage, in webView: WKWebView) -> Bool {
+        guard let deadline = firstPaintAppearanceDeadline, ContinuousClock.now < deadline,
+              let url = webView.url, Self.isChatURL(url),
+              let backing = webView.underPageBackgroundColor?.usingColorSpace(.sRGB),
+              max(backing.redComponent, backing.greenComponent, backing.blueComponent) < 0.5,
+              let data = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: data)
+        else { return false }
+
+        // A uniformly pale snapshot in a dark panel can precede ChatGPT's theme application.
+        // Sample the whole viewport so light pages with actual visible content are not held up.
+        var paleSamples = 0
+        var samples = 0
+        for y in stride(from: 0, to: bitmap.pixelsHigh, by: max(1, bitmap.pixelsHigh / 12)) {
+            for x in stride(from: 0, to: bitmap.pixelsWide, by: max(1, bitmap.pixelsWide / 8)) {
+                guard let pixel = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                if min(pixel.redComponent, pixel.greenComponent, pixel.blueComponent) >= 0.96 {
+                    paleSamples += 1
+                }
+                samples += 1
+            }
+        }
+        return samples > 0 && paleSamples * 100 >= samples * 96
+    }
+
+    private func isAwaitingFirstPaint(in webView: WKWebView, token: UUID) -> Bool {
+        webView === view && firstPaintToken == token && !isClearingSession
+    }
+
+    private func presentFirstPage() {
+        cancelFirstPaintWait()
+        initialNavigation = nil
+        hasPresentedPage = true
+        onPageColorsChange?(pendingPageColors)
+        pendingPageColors = nil
+        container.setLoadingState(.presented)
+    }
+
+    func clearWebSession(
+        including other: ChatWebView? = nil, extras: [ChatWebView] = [], otherModePages: [ChatWebView] = []
+    ) async throws {
+        var pages = [self]
+        for page in [other].compactMap({ $0 }) + extras + otherModePages where !pages.contains(where: { $0 === page }) {
+            pages.append(page)
+        }
         guard !pages.contains(where: { $0.isClearingSession }) else { throw SessionError.clearInProgress }
         let dataStore = view.configuration.websiteDataStore
         for page in pages {
@@ -137,12 +330,29 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
             await page.localeCookieUpdate?.value
         }
         await dataStore.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
-        for page in pages { page.isClearingSession = false }
-        navigate(to: Self.homeURL)
+        for page in pages where !page.isDiscarded {
+            page.isClearingSession = false
+            if page === self || extras.contains(where: { $0 === page }) {
+                page.navigate(to: Self.homeURL)
+            }
+        }
+    }
+
+    func discard() async {
+        guard !isDiscarded else { return }
+        isDiscarded = true
+        prepareForSessionClear()
+        await downloads.cancelAll()
+        await localeCookieUpdate?.value
     }
 
     private func prepareForSessionClear() {
         isClearingSession = true
+        invalidateNavigation()
+        cancelFirstPaintWait()
+        initialNavigation = nil
+        hasPresentedPage = false
+        container.setLoadingState(isDiscarded ? .placeholder : .loading)
         openFilePanel?.cancel(nil)
         cancelRecovery()
         recovery.reset()
@@ -154,17 +364,6 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
             }
             close(popup)
         }
-        let dataStore = view.configuration.websiteDataStore
-        replaceWebView(using: dataStore)
-    }
-
-    private enum SessionError: LocalizedError {
-        case clearInProgress
-
-        var errorDescription: String? { L10n.text("Веб-сеанс уже очищается.") }
-    }
-
-    private func replaceWebView(using dataStore: WKWebsiteDataStore) {
         urlObservation = nil
         activatedLink = nil
         needsLanguageRefresh = false
@@ -177,8 +376,16 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
         }
         view.loadHTMLString("", baseURL: nil)
         view.removeFromSuperview()
+        guard !isDiscarded else { return }
+        let dataStore = view.configuration.websiteDataStore
         view = Self.makeWebView(dataStore: dataStore)
         mountWebView()
+    }
+
+    private enum SessionError: LocalizedError {
+        case clearInProgress
+
+        var errorDescription: String? { L10n.text("Веб-сеанс уже очищается.") }
     }
 
     var conversationURL: URL? {
@@ -245,7 +452,9 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
     }
 
     func canReset() async -> Bool {
-        guard let url = view.url, Self.isChatURL(url), !view.isLoading, popupWindows.isEmpty, openFilePanel == nil else {
+        let currentView = view
+        guard let url = currentView.url, Self.isChatURL(url), !currentView.isLoading,
+              popupWindows.isEmpty, openFilePanel == nil else {
             return false
         }
         let script = """
@@ -254,12 +463,129 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
         const profile = document.querySelector('[data-testid="accounts-profile-button"], [data-testid="profile-menu-button"]');
         const controls = form?.querySelector('#composer-submit-button, [data-testid="send-button"], [data-testid="voice-mode-button"], [data-testid="composer-speech-button"]');
         if (!composer?.isContentEditable || !form || !profile || !controls) return false;
-        \(Self.idleComposerChecks)
-        return true;
+        \(Self.unsavedWorkChecks)
+        return !hasUnsavedWork;
         """
-        guard (try? await view.callAsyncJavaScript(script, contentWorld: .defaultClient)) as? Bool == true
+        guard (try? await currentView.callAsyncJavaScript(script, contentWorld: .defaultClient)) as? Bool == true
         else { return false }
-        return view.url == url && !view.isLoading && popupWindows.isEmpty && openFilePanel == nil
+        return currentView === view && currentView.url == url && !currentView.isLoading &&
+            popupWindows.isEmpty && openFilePanel == nil
+    }
+
+    func hasUnsavedWork() async -> Bool {
+        let currentView = view
+        guard !isClearingSession, let url = currentView.url, Self.isChatURL(url) else { return false }
+        let script = """
+        \(Self.composerPrelude)
+        if (location.href !== expectedURL) return false;
+        const form = composer?.closest('form');
+        \(Self.unsavedWorkChecks)
+        return Boolean(hasUnsavedWork);
+        """
+        guard (try? await currentView.callAsyncJavaScript(
+            script, arguments: ["expectedURL": url.absoluteString], contentWorld: .defaultClient
+        )) as? Bool == true else { return false }
+        return currentView === view && currentView.url == url && !isClearingSession
+    }
+
+    func insertSelection(_ text: String) async -> Bool {
+        let currentView = view
+        guard !isClearingSession, let url = currentView.url, Self.isChatURL(url), !currentView.isLoading,
+              !url.path.hasPrefix("/codex"), currentView.window?.isKeyWindow == true,
+              popupWindows.isEmpty, openFilePanel == nil else { return false }
+        let script = """
+        \(Self.composerPrelude)
+        if (location.href !== expectedURL || !composer?.isContentEditable || !composer.getClientRects().length) {
+            return false;
+        }
+        composer.focus();
+        if (document.activeElement !== composer) return false;
+        \(Self.composerSelection)
+        if (!moveCursorToComposerEnd()) return false;
+        const draft = composer.innerText.trim();
+        // Use the browser's edit command so the web editor observes the edit and can undo it.
+        return document.execCommand('insertText', false, draft ? '\\n' + text : text);
+        """
+        return (try? await currentView.callAsyncJavaScript(
+            script, arguments: ["expectedURL": url.absoluteString, "text": text], contentWorld: .defaultClient
+        )) as? Bool == true
+    }
+
+    func submitExternalPrompt(_ text: String) async -> ExternalPromptResult {
+        let currentView = view
+        guard let url = currentView.url, Self.isChatURL(url), !url.path.hasPrefix("/codex"),
+              canSubmitExternalPrompt(in: currentView, at: url) else { return .notReady }
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return .blocked }
+
+        let arguments = ["expectedURL": url.absoluteString, "text": text, "token": UUID().uuidString]
+        let stage = """
+        \(Self.composerPrelude)
+        if (location.href !== expectedURL || !document.hasFocus() ||
+            !composer?.isContentEditable || !composer.getClientRects().length) return 'notReady';
+        const form = composer.closest('form');
+        if (!form) return 'notReady';
+        function hasExistingWork() {
+            \(Self.unsavedWorkChecks)
+            return Boolean(hasUnsavedWork);
+        }
+        if (hasExistingWork()) return 'blocked';
+        composer.focus();
+        \(Self.composerSelection)
+        if (document.activeElement !== composer || !moveCursorToComposerEnd()) return 'notReady';
+        if (hasExistingWork()) return 'blocked';
+        if (!document.execCommand('insertText', false, text)) return 'uncertain';
+        globalThis.companionChatExternalPrompt = {
+            token, composer: new WeakRef(composer), expires: performance.now() + 1000
+        };
+        return 'staged';
+        """
+        let staged = (try? await currentView.callAsyncJavaScript(
+            stage, arguments: arguments, contentWorld: .defaultClient
+        )) as? String
+        guard staged == "staged" else { return staged.flatMap(ExternalPromptResult.init(rawValue:)) ?? .uncertain }
+
+        let submit = """
+        \(Self.composerPrelude)
+        const staged = globalThis.companionChatExternalPrompt;
+        if (location.href !== expectedURL || !document.hasFocus() || !staged ||
+            staged.token !== token || staged.composer.deref() !== composer || performance.now() > staged.expires ||
+            document.activeElement !== composer) return 'insertedWithoutSending';
+        const form = composer.closest('form');
+        if (!form) return 'insertedWithoutSending';
+        \(Self.composerPendingActivityChecks)
+        const normalizeLineEndings = value => value.replace(/\\r\\n?/g, '\\n');
+        const insertedText = normalizeLineEndings(composer.innerText);
+        const expectedText = normalizeLineEndings(text);
+        // A terminal newline can create an extra empty line for the caret in WebKit.
+        const matchesText = insertedText === expectedText ||
+            (expectedText.endsWith('\\n') && insertedText === expectedText + '\\n');
+        if (hasPendingActivity || !matchesText) return 'insertedWithoutSending';
+
+        const send = form.querySelector('button[data-testid="send-button"]:enabled:not([aria-disabled="true"])');
+        if (!send?.getClientRects().length || getComputedStyle(send).visibility !== 'visible') return 'waiting';
+        delete globalThis.companionChatExternalPrompt;
+        send.click();
+        return 'sent';
+        """
+        // The web editor may replace its controls on the render after the input event.
+        // Recheck the window and composer before allowing any click, and never retry a failed evaluation.
+        for attempt in 0..<8 {
+            if attempt > 0 {
+                do { try await Task.sleep(for: .milliseconds(50)) } catch { return .insertedWithoutSending }
+            }
+            guard canSubmitExternalPrompt(in: currentView, at: url) else { return .insertedWithoutSending }
+            let result = (try? await currentView.callAsyncJavaScript(
+                submit, arguments: arguments, contentWorld: .defaultClient
+            )) as? String
+            if result != "waiting" { return result.flatMap(ExternalPromptResult.init(rawValue:)) ?? .uncertain }
+        }
+        return .insertedWithoutSending
+    }
+
+    private func canSubmitExternalPrompt(in webView: WKWebView, at url: URL) -> Bool {
+        !Task.isCancelled && !isClearingSession && hasPresentedPage && pendingRecovery == nil &&
+            webView === view && webView.url == url && !webView.isLoading && webView.window?.isKeyWindow == true &&
+            popupWindows.isEmpty && openFilePanel == nil
     }
 
     func setInterfaceLanguage(_ language: AppLanguage) {
@@ -291,8 +617,8 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
         const form = composer.closest('form');
         const profile = document.querySelector('[data-testid="accounts-profile-button"], [data-testid="profile-menu-button"]');
         if (!savedConversation && !profile && messages) return false;
-        \(Self.idleComposerChecks)
-        return true;
+        \(Self.unsavedWorkChecks)
+        return !hasUnsavedWork;
         """
         Task { [weak self, weak page = view] in
             guard let self, let page else { return }
@@ -307,6 +633,7 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
                 needsLanguageRefresh = false
             } else if result as? Bool == true {
                 needsLanguageRefresh = false
+                invalidateNavigation()
                 page.reloadFromOrigin()
             }
         }
@@ -392,10 +719,18 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
     }
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
-        downloads.begin(download)
+        registerDownload(download)
     }
 
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        registerDownload(download)
+    }
+
+    private func registerDownload(_ download: WKDownload) {
+        guard !isClearingSession else {
+            Task { _ = await download.cancel() }
+            return
+        }
         downloads.begin(download)
     }
 
@@ -531,12 +866,24 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
         return WebDownloads.mediaCapturePermission(origin: origin, frame: frame, pageURL: webView.url)
     }
 
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        guard webView === view, !isClearingSession else { return }
+        navigationStamp = UUID()
+        cancelNavigationCompletion(unless: navigation)
+        guard !hasPresentedPage else { return }
+        beginInitialLoadIfNeeded()
+        initialNavigation = navigation
+    }
+
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         guard webView === view else { return }
-        activatedLink = nil
-        if webView.url.map(Self.isChatURL) != true {
-            onPageColorsChange?(nil)
+        cancelNavigationCompletion(unless: navigation)
+        if hasPresentedPage {
+            hasPresentedPage = false
+            beginInitialLoadIfNeeded()
+            initialNavigation = navigation
         }
+        activatedLink = nil
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -545,16 +892,24 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
             lastChatURL = url
         }
         failedChatURL = nil
+        waitForFirstPaint(in: webView, navigation: navigation)
         onLoad?()
         refreshPageLanguage()
+        if let completion = navigationCompletion, completion.navigation === navigation {
+            let destinationPath = completion.destination.path.isEmpty ? "/" : completion.destination.path
+            let matchesDestination = webView.url.map { url in
+                Self.isChatURL(url) && (url.path.isEmpty ? "/" : url.path) == destinationPath
+            } ?? false
+            finishNavigationCompletion(success: matchesDestination)
+        }
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
-        reportFailure(in: webView, error: error)
+        reportFailure(in: webView, navigation: navigation, error: error)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
-        reportFailure(in: webView, error: error)
+        reportFailure(in: webView, navigation: navigation, error: error)
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
@@ -562,9 +917,13 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
             webViewDidClose(webView)
             return
         }
+        invalidateNavigation()
         guard !isClearingSession, pendingRecovery == nil else { return }
+        hasPresentedPage = false
+        beginInitialLoadIfNeeded()
         failedChatURL = webView.url.flatMap { Self.isChatURL($0) ? $0 : nil } ?? lastChatURL
         guard let delay = recovery.nextDelay(), let failedChatURL else {
+            container.setLoadingState(.placeholder)
             onFailure?(L10n.text("Веб-страница ChatGPT остановилась. Попробуйте загрузить её снова."))
             return
         }
@@ -585,13 +944,25 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
         pendingRecovery = nil
     }
 
-    private func reportFailure(in webView: WKWebView, error: any Error) {
+    private func reportFailure(in webView: WKWebView, navigation: WKNavigation?, error: any Error) {
+        if webView === view, let completion = navigationCompletion, completion.navigation === navigation {
+            finishNavigationCompletion(success: false)
+        }
         let details = error as NSError
-        guard details.domain == NSURLErrorDomain, details.code != NSURLErrorCancelled else { return }
+        let isNetworkFailure = details.domain == NSURLErrorDomain
+        if isNetworkFailure, details.code == NSURLErrorCancelled { return }
         if webView !== view {
+            guard isNetworkFailure else { return }
             webViewDidClose(webView)
             onFailure?(L10n.text("Не удалось загрузить страницу входа. Попробуйте войти снова."))
             return
+        }
+        let isInitialFailure = !hasPresentedPage && initialNavigation === navigation
+        guard isNetworkFailure || isInitialFailure else { return }
+        if isInitialFailure {
+            cancelFirstPaintWait()
+            initialNavigation = nil
+            container.setLoadingState(.placeholder)
         }
         let failedURL = details.userInfo[NSURLErrorFailingURLErrorKey] as? URL
         failedChatURL = failedURL.flatMap { Self.isChatURL($0) ? $0 : nil } ?? lastChatURL
@@ -697,9 +1068,24 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
         const composer = document.getElementById('prompt-textarea');
         """
 
+    private static let composerSelection = """
+        function moveCursorToComposerEnd() {
+            const selection = document.getSelection();
+            if (!selection) return false;
+            const range = document.createRange();
+            range.selectNodeContents(composer);
+            range.collapse(false);
+            selection.removeAllRanges();
+            selection.addRange(range);
+            return true;
+        }
+        """
+
     private static let escapeMessage = "companionUnhandledEscape"
     private static let linkActivationMessage = "companionLinkActivation"
-    private static let pageMessageNames = [escapeMessage, linkActivationMessage, ChatPageColors.messageName]
+    private static let pageMessageNames = [
+        escapeMessage, linkActivationMessage, ChatPageColors.messageName, ChatSiteMode.messageName
+    ]
     private static let linkActivationScript = """
     window.addEventListener('click', event => {
       if (!event.isTrusted || event.button !== 0) return;
@@ -709,12 +1095,18 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
     }, true);
     """
 
-    private static let idleComposerChecks = """
-        if ((composer.value ?? composer.textContent).trim() || composer.querySelector('img, video, audio')) return false;
-        if (form?.querySelector('[data-testid="send-button"]:enabled')) return false;
-        if (Array.from(form?.querySelectorAll('input[type="file"]') ?? []).some(input => input.files?.length)) return false;
-        if (form?.querySelector('[data-testid*="attachment"], [data-testid*="file-preview"], [data-testid*="file-thumbnail"], img[src^="blob:"], [role="progressbar"]')) return false;
-        if (document.querySelector('[data-testid="stop-button"], [data-testid="composer-stop-button"], [data-is-streaming="true"], [aria-label="Stop generating"], [aria-label="Stop streaming"]')) return false;
+    private static let composerPendingActivityChecks = """
+        const hasPendingActivity =
+            composer?.querySelector('img, video, audio') ||
+            Array.from(form?.querySelectorAll('input[type="file"]') ?? []).some(input => input.files?.length) ||
+            form?.querySelector('[data-testid*="attachment"]:not([data-testid*="button"]):not(input), [data-testid*="file-preview"], [data-testid*="file-thumbnail"], img[src^="blob:"], [role="progressbar"]') ||
+            document.querySelector('[data-testid="stop-button"], [data-testid="composer-stop-button"], [data-is-streaming="true"], [aria-label="Stop generating"], [aria-label="Stop streaming"]');
+        """
+    private static let unsavedWorkChecks = """
+        \(composerPendingActivityChecks)
+        const hasUnsavedWork = hasPendingActivity ||
+            (composer?.value ?? composer?.textContent ?? '').trim().length > 0 ||
+            form?.querySelector('[data-testid="send-button"]:enabled');
         """
     private static let escapeScript = """
     if (location.origin === 'https://chatgpt.com' || location.origin === 'https://www.chatgpt.com') {
@@ -756,7 +1148,15 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
                 }
             case ChatPageColors.messageName:
                 if let color = ChatPageColors.decode(message.body) {
-                    owner.onPageColorsChange?(color)
+                    if owner.hasPresentedPage {
+                        owner.onPageColorsChange?(color)
+                    } else {
+                        owner.pendingPageColors = color
+                    }
+                }
+            case ChatSiteMode.messageName:
+                if let isCodex = message.body as? Bool {
+                    owner.onSiteCodexModeChange?(isCodex)
                 }
             default:
                 break

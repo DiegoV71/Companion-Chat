@@ -3,8 +3,12 @@ import WebKit
 
 @MainActor
 enum PanelWindowSnapshot {
+    static func usesLiveContent(in window: NSWindow) -> Bool {
+        window.contentView.map(containsLoadingPage) ?? false
+    }
+
     static func capture(_ window: NSWindow, completion: @escaping @MainActor (NSImage?) -> Void) {
-        guard let content = window.contentView else {
+        guard let content = window.contentView, !containsLoadingPage(content) else {
             completion(nil)
             return
         }
@@ -27,7 +31,8 @@ enum PanelWindowSnapshot {
         webView.takeSnapshot(with: configuration) { [weak window, weak content, weak webView] image, _ in
             guard let window, let content, let webView, let image,
                   window.contentView === content, content.bounds == bounds,
-                  webView.isDescendant(of: content), webView.bounds == webBounds,
+                  !containsLoadingPage(content), visibleWebView(in: content) === webView,
+                  webView.bounds == webBounds,
                   webView.convert(webBounds, to: content) == webFrame else {
                 completion(nil)
                 return
@@ -36,8 +41,14 @@ enum PanelWindowSnapshot {
         }
     }
 
+    private static func containsLoadingPage(_ view: NSView) -> Bool {
+        guard !view.isHidden, view.alphaValue > 0 else { return false }
+        if let page = view as? ChatPageContainer { return page.isShowingLoadingOverlay }
+        return view.subviews.contains(where: containsLoadingPage)
+    }
+
     private static func visibleWebView(in view: NSView) -> WKWebView? {
-        guard !view.isHidden else { return nil }
+        guard !view.isHidden, view.alphaValue > 0 else { return nil }
         if let webView = view as? WKWebView, !webView.bounds.isEmpty { return webView }
         for subview in view.subviews {
             if let webView = visibleWebView(in: subview) { return webView }

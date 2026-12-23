@@ -39,10 +39,12 @@ enum SettingsForm {
         return stack
     }
 
-    static func divider() -> NSBox {
-        let line = NSBox()
-        line.boxType = .separator
-        line.widthAnchor.constraint(equalToConstant: rowWidth).isActive = true
+    static func divider() -> NSView {
+        let line = SettingsDivider()
+        NSLayoutConstraint.activate([
+            line.widthAnchor.constraint(equalToConstant: rowWidth),
+            line.heightAnchor.constraint(equalToConstant: 1)
+        ])
         return line
     }
 
@@ -98,6 +100,21 @@ enum SettingsForm {
         stack.edgeInsets = NSEdgeInsets(top: 20, left: inset, bottom: 24, right: inset)
         stack.widthAnchor.constraint(equalToConstant: width).isActive = true
         return stack
+    }
+}
+
+@MainActor
+private final class SettingsDivider: NSView {
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            NSColor.separatorColor.setFill()
+            NSBezierPath(rect: bounds).fill()
+        }
     }
 }
 

@@ -16,6 +16,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         case general
         case window
         case shortcuts
+        case api
         case about
 
         var identifier: NSToolbarItem.Identifier { .init(rawValue) }
@@ -25,6 +26,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate, NSToolbarDeleg
             case .general: return L10n.text("Основные")
             case .window: return L10n.text("Окно")
             case .shortcuts: return L10n.text("Сочетания клавиш")
+            case .api: return "API"
             case .about: return L10n.text("О приложении")
             }
         }
@@ -34,6 +36,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate, NSToolbarDeleg
             case .general: return "gearshape"
             case .window: return "macwindow"
             case .shortcuts: return "keyboard"
+            case .api: return "link"
             case .about: return "info.circle"
             }
         }
@@ -118,6 +121,9 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate, NSToolbarDeleg
     private let onLocalShortcut: (Int, Shortcut?) throws -> Shortcut
     private let onLanguageChange: (AppLanguage) -> Void
     private let resetMenu = NSPopUpButton()
+    private let confirmInstanceCloseButton = NSButton(
+        checkboxWithTitle: L10n.text("Подтверждать закрытие дополнительных окон"), target: nil, action: nil
+    )
     private let shortcutRows: [ShortcutRow]
     private var recordingRow: ShortcutRow?
     private var captureMonitor: Any?
@@ -127,6 +133,9 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate, NSToolbarDeleg
     private let appBuild = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
     private let appAuthor = Bundle.main.object(forInfoDictionaryKey: "CompanionChatAuthor") as? String
     private let copyVersionFeedback = SettingsForm.label("", size: 12)
+    private var apiCopyNotices: [String: NSTextField] = [:]
+    private weak var visibleAPICopyNotice: NSTextField?
+    private var apiCopyFeedbackTask: Task<Void, Never>?
 
     init(
         defaults: UserDefaults,
@@ -194,6 +203,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         panes[.general] = makeGeneralPane()
         panes[.window] = makeWindowPane()
         panes[.shortcuts] = makeShortcutsPane()
+        panes[.api] = makeAPIPane()
         panes[.about] = makeAboutPane()
         updateDisplays(displays)
         let initialPane = defaults.string(forKey: "settingsPane").flatMap(Pane.init(rawValue:)) ?? .general
@@ -430,6 +440,65 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         ])
     }
 
+    private func makeAPIPane() -> NSStackView {
+        SettingsForm.pane([
+            SettingsForm.note(L10n.text("Используйте эти ссылки в «Командах» и других приложениях."),
+                              width: SettingsForm.groupWidth),
+            SettingsForm.section(L10n.text("Команды"), CompanionDeepLink.commandLinks.map { makeAPILinkRow($0) }),
+            SettingsForm.section(
+                L10n.text("Передача промпта"),
+                CompanionDeepLink.promptLinks.map { makeAPILinkRow($0) },
+                subtitle: L10n.text("В основной панели prompt использует текущий чат, new-chat создаёт новый. Передайте text в URL-кодировке. Флаг send=true отправляет промпт, если поле пустое, нет вложений и не идёт ответ.")
+            ),
+            SettingsForm.section(
+                L10n.text("Конкретный разговор"), CompanionDeepLink.conversationLinks.map { makeAPILinkRow($0, isTemplate: true) }
+            )
+        ])
+    }
+
+    private func makeAPILinkRow(_ link: CompanionDeepLink.SettingsLink, isTemplate: Bool = false) -> NSView {
+        let title = L10n.text(link.titleKey)
+        let address = SettingsForm.label(link.address, size: 12)
+        address.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        address.textColor = .secondaryLabelColor
+        address.isSelectable = true
+        let details = SettingsForm.vertical([SettingsForm.label(title, weight: .medium), address], spacing: 3)
+        let copy = NSButton(title: L10n.text(isTemplate ? "Копировать шаблон" : "Копировать ссылку"),
+                            target: self, action: #selector(copyAPILink(_:)))
+        copy.bezelStyle = .rounded
+        copy.identifier = NSUserInterfaceItemIdentifier(link.address)
+        copy.setAccessibilityLabel(L10n.text(isTemplate ? "Копировать шаблон «%@»" : "Копировать ссылку «%@»", title))
+        let feedback = SettingsForm.label(L10n.text(isTemplate ? "Шаблон скопирован" : "Ссылка скопирована"), size: 12)
+        feedback.textColor = .secondaryLabelColor
+        feedback.isHidden = true
+        apiCopyNotices[link.address] = feedback
+
+        let actions = SettingsForm.horizontal([feedback, copy])
+        let row = SettingsForm.row(details, actions, height: 38)
+        let views: [NSView] = [row] + (link.detailKey.map { [SettingsForm.note(L10n.text($0))] } ?? [])
+        let group = SettingsForm.vertical(views, spacing: 2)
+        group.edgeInsets = NSEdgeInsets(top: 7, left: 0, bottom: 7, right: 0)
+        return group
+    }
+
+    @objc private func copyAPILink(_ sender: NSButton) {
+        guard let address = sender.identifier?.rawValue, let feedback = apiCopyNotices[address] else { return }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        guard pasteboard.setString(address, forType: .string) else { return }
+
+        apiCopyFeedbackTask?.cancel()
+        visibleAPICopyNotice?.isHidden = true
+        visibleAPICopyNotice = feedback
+        feedback.isHidden = false
+        announce(feedback.stringValue)
+        apiCopyFeedbackTask = Task { [weak self, weak feedback] in
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            feedback?.isHidden = true
+            self?.visibleAPICopyNotice = nil
+        }
+    }
+
     private func makeWindowPane() -> NSStackView {
         let placements = PanelControlsPlacement.allCases
         let controls = NSSegmentedControl(
@@ -496,6 +565,10 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         ], spacing: 0)
         chat.edgeInsets = .init(top: 0, left: 0, bottom: 8, right: 0)
 
+        confirmInstanceCloseButton.target = self
+        confirmInstanceCloseButton.action = #selector(changeInstanceCloseConfirmation)
+        updateInstanceCloseConfirmation()
+
         return SettingsForm.pane([
             SettingsForm.section(L10n.text("Размещение"), [
                 SettingsForm.labeled(L10n.text("Панель кнопок"), control: controls),
@@ -508,7 +581,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate, NSToolbarDeleg
                 sizePair, SettingsForm.row(rememberSizeButton, rememberCurrentSizeButton, height: 37)
             ]),
             SettingsForm.section(L10n.text("Анимация окна"), makeAnimationRows()),
-            SettingsForm.section(L10n.text("Чат"), [chat])
+            SettingsForm.section(L10n.text("Чат"), [chat, SettingsForm.row(confirmInstanceCloseButton)])
         ])
     }
 
@@ -870,6 +943,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate, NSToolbarDeleg
 
     func windowDidBecomeKey(_ notification: Notification) {
         updateLaunchAtLogin()
+        updateInstanceCloseConfirmation()
     }
 
     func windowDidChangeScreen(_ notification: Notification) {
@@ -1145,5 +1219,13 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate, NSToolbarDeleg
 
     @objc private func saveReset() {
         defaults.set(resetMenu.selectedTag(), forKey: "resetMinutes")
+    }
+
+    private func updateInstanceCloseConfirmation() {
+        confirmInstanceCloseButton.state = defaults.bool(forKey: "suppressInstanceCloseConfirmation") ? .off : .on
+    }
+
+    @objc private func changeInstanceCloseConfirmation() {
+        defaults.set(confirmInstanceCloseButton.state == .off, forKey: "suppressInstanceCloseConfirmation")
     }
 }
