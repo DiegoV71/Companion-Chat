@@ -1,14 +1,13 @@
 label => {
     const control = '[data-companion-response-start]';
-    const more = 'button[data-testid="more-turn-actions-button"], button[aria-label="More actions"]';
+    const more = 'button[data-testid="more-turn-actions-button"], button[aria-label="More actions"], button[aria-haspopup="menu"]';
     const scrollerSelector = '.thread-scroll-container';
+    const actionsSelector = '.turn-action-controls';
 
-    function addControls() {
-        for (const actions of document.querySelectorAll('.turn-action-controls')) {
-            const scroller = actions.closest(scrollerSelector);
-            const menu = actions.querySelector(more) ??
-                Array.from(actions.querySelectorAll('button[aria-haspopup="menu"]')).at(-1);
-            if (!scroller || !menu || actions.querySelector(control)) continue;
+    function addControls(groups) {
+        for (const actions of groups) {
+            if (!actions.isConnected || actions.querySelector(control)) continue;
+            if (!actions.closest(scrollerSelector) || !actions.querySelector(more)) continue;
 
             const button = document.createElement('button');
             button.type = 'button';
@@ -23,6 +22,8 @@ label => {
                 font: 18px/1 system-ui; cursor: pointer;
             `;
             button.addEventListener('click', () => {
+                const scroller = actions.closest(scrollerSelector);
+                if (!scroller) return;
                 const response = actions.parentElement;
                 const start = Array.from(response.querySelectorAll('p, pre, ol, ul, table, h1, h2, h3, h4, blockquote'))
                     .find(element => !actions.contains(element) && !element.closest('.sr-only, [aria-hidden="true"]') &&
@@ -39,9 +40,22 @@ label => {
         }
     }
 
-    const observer = new MutationObserver(addControls);
+    const observer = new MutationObserver(records => {
+        const groups = new Set();
+        for (const { target, addedNodes } of records) {
+            // ChatGPT can mount a menu later or replace an existing group's children.
+            const group = target.closest?.(actionsSelector);
+            if (group) groups.add(group);
+            for (const node of addedNodes) {
+                if (!(node instanceof Element)) continue;
+                if (node.matches(actionsSelector)) groups.add(node);
+                for (const child of node.querySelectorAll(actionsSelector)) groups.add(child);
+            }
+        }
+        addControls(groups);
+    });
+    addControls(document.querySelectorAll(actionsSelector));
     observer.observe(document, { childList: true, subtree: true });
-    addControls();
     return () => {
         observer.disconnect();
         document.querySelectorAll(control).forEach(button => button.remove());

@@ -95,7 +95,6 @@ struct PageScript {
         guard source.standardizedFileURL != destination.standardizedFileURL else { return }
         try FileManager.default.copyItem(at: source, to: destination)
         UserDefaults.standard.removeObject(forKey: "pageScript.custom.\(name).enabled")
-        refresh()
     }
 
     func activationSource() throws -> String {

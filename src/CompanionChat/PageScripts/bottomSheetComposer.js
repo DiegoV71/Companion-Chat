@@ -63,7 +63,20 @@
         }
     }
 
-    const observer = new MutationObserver(update);
+    function containsEditor(node) {
+        return node instanceof Element && (node.matches(editorSelector) || node.querySelector(editorSelector));
+    }
+
+    const observer = new MutationObserver(records => {
+        for (const { target, addedNodes, removedNodes } of records) {
+            // React may replace the entire form, or only its controls. Ignore streamed replies.
+            if (target.closest('form') || Array.from(addedNodes).some(containsEditor) ||
+                Array.from(removedNodes).some(containsEditor)) {
+                update();
+                return;
+            }
+        }
+    });
     observer.observe(document.body, { childList: true, subtree: true });
     update();
     return () => {
