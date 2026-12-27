@@ -4,7 +4,7 @@ import AppKit
 final class CompanionPanelContent: NSView {
     static let railWidth: CGFloat = 36
     private static let toolbarHeight: CGFloat = 36
-    private static let temporaryOpacity: CGFloat = 0.8
+    private static let temporaryOpacity: CGFloat = 0.5
 
     private let rail = DragRail()
     private let actionDivider = NSView()

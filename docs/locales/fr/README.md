@@ -34,7 +34,7 @@ Sélectionnez du texte dans une app compatible, puis appuyez sur `⌥Space`. Le 
 
 - La fenêtre s’ouvre sur l’écran de votre choix ou sur celui où se trouve le pointeur. Vous pouvez régler sa taille et son emplacement et lui faire mémoriser vos ajustements manuels.
 - Ouvrez d’autres fenêtres de chat et ancrez-les aux coins, au centre de l’écran ou près d’une autre fenêtre de chat. Un contour indique la position d’ancrage. Maintenez `⌥` pendant le déplacement pour placer la fenêtre librement.
-- Cliquez avec le bouton droit sur **Nouvelle instance** pour ouvrir une discussion temporaire ChatGPT dans une nouvelle fenêtre avec un effet de verre. L’opacité du contenu est de 80 %.
+- Cliquez avec le bouton droit sur **Nouvelle instance** pour ouvrir une discussion temporaire ChatGPT dans une nouvelle fenêtre avec un effet de verre. L’opacité du contenu est de 50 %.
 - Si le chat visible est affiché en bas de la conversation, il suit la réponse en cours même quand vous travaillez dans une autre app. Faites défiler vers le haut pour interrompre le suivi, puis revenez en bas pour le reprendre.
 - Quand Companion Chat détecte la visionneuse d’images de ChatGPT, il agrandit la fenêtre de discussion actuelle et la centre sur l’écran. Quand vous fermez la visionneuse, la fenêtre retrouve sa taille et sa position initiales.
 - Réglez séparément la position de la barre de commandes, l’effet d’apparition et la durée de l’animation de masquage. L’apparence peut suivre le réglage système ou utiliser le thème clair ou sombre.
