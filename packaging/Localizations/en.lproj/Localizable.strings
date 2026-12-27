@@ -216,6 +216,12 @@
 "Показать в Finder" = "Show in Finder";
 "Скопировать" = "Copy";
 "Выделите текст и попробуйте снова." = "Select some text and try again.";
+"Вставляю выделенный текст…" = "Inserting selected text…";
+"Выделенный текст вставлен" = "Selected text inserted";
+"Вставлять выделенный текст при открытии чата" = "Insert selection when opening chat";
+"Универсальный доступ: разрешён" = "Permission granted";
+"Универсальный доступ: не разрешён" = "Permission not granted";
+"Дать разрешение…" = "Grant Permission…";
 "Покинуть текущую страницу?" = "Leave this page?";
 "В текущем чате есть черновик, вложение или незавершённый ответ. При переходе они могут пропасть." = "This chat has a draft, an attachment, or a reply in progress. Leaving could discard them.";
 "Остаться" = "Stay";
@@ -223,6 +229,7 @@
 "Дополнительный чат" = "Extra Chat";
 "Свернуть окно" = "Minimize Window";
 "New Instance" = "New Instance";
+"Правый клик открывает временный чат" = "Right-click to open a temporary chat";
 "Подтверждать закрытие дополнительных окон" = "Confirm Closing Additional Windows";
 "Закрыть дополнительное окно %d?" = "Close Additional Window %d?";
 "Черновик и состояние этого окна будут потеряны. Сохранённые диалоги останутся в истории ChatGPT." = "The draft and state of this window will be lost. Saved conversations will remain in your ChatGPT history.";
@@ -262,3 +269,44 @@
 "Вставить в новый чат" = "Insert into New Chat";
 "Отправить в новый чат" = "Send in New Chat";
 "В основной панели prompt использует текущий чат, new-chat создаёт новый. Передайте text в URL-кодировке. Флаг send=true отправляет промпт, если поле пустое, нет вложений и не идёт ответ." = "In the main panel, prompt uses the current chat and new-chat starts a new one. URL-encode text. With send=true, the app sends only when the message field is empty, nothing is attached, and no response is in progress.";
+
+"Скрипты страниц" = "Page Scripts";
+"Компактное поле ввода" = "Compact Composer";
+"Поле ввода у края окна" = "Edge-to-Edge Composer";
+"Убирает внешние отступы и нижнее скругление поля ввода." = "Removes the side and bottom gaps and squares off the bottom corners.";
+"Компактный чат" = "Compact Chat";
+"Поле ввода растёт от одной до трёх строк." = "The composer grows from one to three lines.";
+"Уменьшает отступ и скрывает опрос о полезности разговора." = "Reduces spacing and hides the conversation feedback survey.";
+"Скрипт" = "Script";
+"Включён" = "Enabled";
+"К началу ответа" = "Go to Start of Response";
+"Добавляет кнопку рядом с меню действий ответа." = "Adds a button next to the response actions menu.";
+"Скрывать боковую панель" = "Hide Sidebar";
+"Скрывает боковую панель ChatGPT и кнопку её открытия." = "Hides the ChatGPT sidebar and its open button.";
+
+"Микрофон" = "Microphone";
+"Эхоподавление при диктовке" = "Echo Cancellation for Dictation";
+"Эхоподавление может задержать начало записи при голосовом вводе." = "Echo cancellation may delay the start of voice recording.";
+"Разрешить сайту %@ использовать микрофон?" = "Allow %@ to use the microphone?";
+"Разрешение сохранится для этого сайта." = "Your permission will be saved for this site.";
+"Разрешить" = "Allow";
+"Не разрешать" = "Don’t Allow";
+"Открыть папку скриптов" = "Open Scripts Folder";
+"Обновить список" = "Refresh List";
+"Встроенные скрипты" = "Built-in Scripts";
+"Пользовательские скрипты" = "Custom Scripts";
+"Действия со скриптами" = "Script Actions";
+"Пока нет пользовательских скриптов" = "No custom scripts yet";
+"Руководство по скриптам" = "Page Scripts Guide";
+"Добавить скрипт…" = "Add Script…";
+"Добавить" = "Add";
+"Документация на GitHub" = "Documentation on GitHub";
+"Добавляйте только доверенные файлы .js. Новые скрипты выключены по умолчанию." = "Add only trusted .js files. New scripts are disabled by default.";
+"Здесь пока нет скриптов." = "No scripts yet.";
+"Не удалось добавить скрипт" = "Couldn’t Add Script";
+"Изменения скрипта без функции очистки исчезнут после перезагрузки страницы." = "Changes from scripts without a cleanup function are removed when the page reloads.";
+"Не удалось открыть папку скриптов" = "Couldn’t Open Scripts Folder";
+
+"Не удалось открыть выбранное изображение." = "Couldn’t open the selected image.";
+
+"Не удалось открыть инструменты ChatGPT." = "Couldn’t open the ChatGPT tools.";

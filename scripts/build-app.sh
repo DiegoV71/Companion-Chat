@@ -11,6 +11,23 @@ if [[ $# -gt 1 || ( "$configuration" != release && "$configuration" != debug ) ]
     exit 2
 fi
 
+if [[ ${COMPANION_CHAT_DEV_SIGNING_IDENTITY+x} ]]; then
+    dev_signing_identity="$COMPANION_CHAT_DEV_SIGNING_IDENTITY"
+elif [[ -e .git ]]; then
+    if dev_signing_identity="$(/usr/bin/git config --local --get companionChat.devSigningIdentity)"; then
+        :
+    elif [[ $? -eq 1 ]]; then
+        unset dev_signing_identity
+    else
+        printf 'Could not read companionChat.devSigningIdentity from the local Git config.\n' >&2
+        exit 1
+    fi
+fi
+if [[ ${dev_signing_identity+x} && ( -z "$dev_signing_identity" || "$dev_signing_identity" == - ) ]]; then
+    printf 'Set the local dev signing identity to a certificate name or fingerprint.\n' >&2
+    exit 1
+fi
+
 executable_name=CompanionChat
 bundle_name="Companion Chat.app"
 bundle_path="$project_root/.build/$bundle_name"
@@ -35,8 +52,14 @@ mkdir -p -- "$staged_bundle/Contents/MacOS"
 
 embed_sparkle "$binary_directory" "$staged_bundle" "$project_root/.build/artifacts/sparkle/Sparkle"
 embed_lottie "$binary_directory" "$staged_bundle" "$project_root/.build/checkouts/lottie-spm"
+embed_page_script_resources "$binary_directory" "$staged_bundle"
 /usr/bin/plutil -lint "$staged_bundle/Contents/Info.plist" >&2
-/usr/bin/codesign --force --sign - "$staged_bundle"
+if ! /usr/bin/codesign --force --sign "${dev_signing_identity--}" "$staged_bundle"; then
+    if [[ ${dev_signing_identity+x} ]]; then
+        printf 'Dev signing failed. Check COMPANION_CHAT_DEV_SIGNING_IDENTITY or companionChat.devSigningIdentity and the local Keychain.\n' >&2
+    fi
+    exit 1
+fi
 /usr/bin/codesign --verify --deep --strict "$staged_bundle"
 
 previous_bundle="$staging_directory/previous.app"

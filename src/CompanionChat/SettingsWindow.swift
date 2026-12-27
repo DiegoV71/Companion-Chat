@@ -1,6 +1,7 @@
 import AppKit
 import Carbon
 import Sparkle
+import UniformTypeIdentifiers
 
 @MainActor
 final class SettingsWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSTextFieldDelegate {
@@ -17,6 +18,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         case window
         case shortcuts
         case api
+        case pageScripts
         case about
 
         var identifier: NSToolbarItem.Identifier { .init(rawValue) }
@@ -27,6 +29,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate, NSToolbarDeleg
             case .window: return L10n.text("Окно")
             case .shortcuts: return L10n.text("Сочетания клавиш")
             case .api: return "API"
+            case .pageScripts: return L10n.text("Скрипты страниц")
             case .about: return L10n.text("О приложении")
             }
         }
@@ -37,6 +40,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate, NSToolbarDeleg
             case .window: return "macwindow"
             case .shortcuts: return "keyboard"
             case .api: return "link"
+            case .pageScripts: return "chevron.left.forwardslash.chevron.right"
             case .about: return "info.circle"
             }
         }
@@ -79,6 +83,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate, NSToolbarDeleg
     private let motionNote = SettingsForm.note()
     private var motionRow: NSView?
     private var workspaceObserver: NSObjectProtocol?
+    private weak var foregroundDialog: NSWindow?
     private var isLayingOut = false
     private let defaults: UserDefaults
     private let updaterController: SPUStandardUpdaterController?
@@ -111,6 +116,13 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate, NSToolbarDeleg
     private let displayNote = SettingsForm.note(width: SettingsForm.rowWidth - 22)
     private let launchAtLoginButton = NSButton(
         checkboxWithTitle: "", target: nil, action: nil
+    )
+    private let selectionShortcutButton = NSButton(
+        checkboxWithTitle: L10n.text("Вставлять выделенный текст при открытии чата"), target: nil, action: nil
+    )
+    private let selectionPermissionStatus = SettingsForm.label("", size: 12)
+    private let selectionPermissionButton = NSButton(
+        title: L10n.text("Дать разрешение…"), target: nil, action: nil
     )
     private var isUpdatingLaunchAtLogin = false
     private var launchAtLoginStatus: LaunchAtLogin.Status = .unavailable
@@ -186,6 +198,16 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         window.title = L10n.text("Настройки Companion Chat")
         window.delegate = self
         window.isReleasedWhenClosed = false
+        window.level = Self.settingsLevel
+
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(updateSettingsLevel(_:)),
+            name: NSWindow.didBecomeKeyNotification, object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(restoreSettingsLevel(_:)),
+            name: NSWindow.willCloseNotification, object: nil
+        )
 
         let toolbar = NSToolbar(identifier: "CompanionChatSettings")
         toolbar.delegate = self
@@ -221,6 +243,29 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate, NSToolbarDeleg
             NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver)
         }
         if let captureMonitor { NSEvent.removeMonitor(captureMonitor) }
+    }
+
+    private static let settingsLevel = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
+
+    @objc private func updateSettingsLevel(_ notification: Notification) {
+        guard let window, let keyWindow = notification.object as? NSWindow else { return }
+        if keyWindow === window || keyWindow is CompanionPanel || keyWindow.sheetParent === window {
+            foregroundDialog = nil
+            window.level = Self.settingsLevel
+        } else {
+            // Sparkle presents update windows at the normal level.
+            foregroundDialog = keyWindow
+            window.level = .normal
+            if window.isVisible, keyWindow.level == .normal {
+                window.order(.below, relativeTo: keyWindow.windowNumber)
+            }
+        }
+    }
+
+    @objc private func restoreSettingsLevel(_ notification: Notification) {
+        guard let closingWindow = notification.object as? NSWindow, closingWindow === foregroundDialog else { return }
+        foregroundDialog = nil
+        window?.level = Self.settingsLevel
     }
 
     private func makeGeneralPane() -> NSStackView {
@@ -265,7 +310,65 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate, NSToolbarDeleg
         loginNote.isHidden = true
         let loginLabel = SettingsForm.vertical([SettingsForm.label(loginTitle, weight: .medium), loginNote])
         let login = SettingsForm.row(loginLabel, launchAtLoginButton, height: 49)
-        return SettingsForm.pane([SettingsForm.group([language, appearance, login])])
+
+        selectionShortcutButton.target = self
+        selectionShortcutButton.action = #selector(changeSelectionShortcut)
+        selectionPermissionStatus.textColor = .secondaryLabelColor
+        selectionPermissionButton.target = self
+        selectionPermissionButton.action = #selector(requestSelectionPermission)
+        selectionPermissionButton.bezelStyle = .rounded
+        updateSelectionPermission()
+        let permission = SettingsForm.horizontal([selectionPermissionStatus, selectionPermissionButton])
+        let selection = SettingsForm.row(selectionShortcutButton, permission)
+        return SettingsForm.pane([
+            SettingsForm.group([language, appearance, login]),
+            SettingsForm.group([selection]),
+            SettingsForm.section(L10n.text("Микрофон"), [makeDictationEchoCancellationRow()])
+        ])
+    }
+
+    private func makeDictationEchoCancellationRow() -> NSView {
+        let title = L10n.text("Эхоподавление при диктовке")
+        let hint = L10n.text("Эхоподавление может задержать начало записи при голосовом вводе.")
+        let toggle = NSSwitch()
+        toggle.state = defaults.bool(forKey: ChatDictationAudio.preferenceKey) ? .on : .off
+        toggle.setAccessibilityLabel(title)
+        toggle.setAccessibilityHelp(hint)
+        toggle.target = self
+        toggle.action = #selector(changeDictationEchoCancellation(_:))
+
+        let details = SettingsForm.vertical([
+            SettingsForm.label(title, weight: .medium),
+            SettingsForm.note(hint, width: SettingsForm.rowWidth - 90)
+        ], spacing: 2)
+        return SettingsForm.row(details, toggle, height: 50)
+    }
+
+    @objc private func changeDictationEchoCancellation(_ sender: NSSwitch) {
+        defaults.set(sender.state == .on, forKey: ChatDictationAudio.preferenceKey)
+        NotificationCenter.default.post(name: ChatDictationAudio.preferencesChanged, object: nil)
+    }
+
+    @objc private func changeSelectionShortcut() {
+        guard SelectionShortcut.hasPermission else {
+            updateSelectionPermission()
+            return
+        }
+        defaults.set(selectionShortcutButton.state == .on, forKey: SelectionShortcut.enabledKey)
+    }
+
+    @objc private func requestSelectionPermission() {
+        SelectionShortcut.requestPermission()
+    }
+
+    func updateSelectionPermission() {
+        let granted = SelectionShortcut.hasPermission
+        selectionShortcutButton.isEnabled = granted
+        selectionShortcutButton.state = granted && defaults.bool(forKey: SelectionShortcut.enabledKey) ? .on : .off
+        selectionPermissionStatus.stringValue = granted
+            ? L10n.text("Универсальный доступ: разрешён")
+            : L10n.text("Универсальный доступ: не разрешён")
+        selectionPermissionButton.isEnabled = !granted
     }
 
     @objc private func changeLanguage(_ sender: NSPopUpButton) {
@@ -438,6 +541,136 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate, NSToolbarDeleg
             SettingsForm.section(L10n.text("Команды Companion Chat"), Array(rows.dropFirst(2)),
                                  subtitle: L10n.text("Действуют, когда приложение активно"))
         ])
+    }
+
+    private func makePageScriptsPane() -> NSStackView {
+        let addScript = NSButton(title: L10n.text("Добавить скрипт…"),
+                                  target: self, action: #selector(addPageScript))
+        let actions = NSButton(title: "…", target: self, action: #selector(showPageScriptActions(_:)))
+        let guide = L10n.text("Руководство по скриптам")
+        let documentation = NSButton(title: "\(guide) ↗",
+                                     target: self, action: #selector(openPageScriptDocumentation))
+        addScript.bezelStyle = .rounded
+        addScript.bezelColor = .controlAccentColor
+        actions.bezelStyle = .rounded
+        actions.setAccessibilityLabel(L10n.text("Действия со скриптами"))
+        documentation.bezelStyle = .inline
+        documentation.contentTintColor = .linkColor
+        documentation.setAccessibilityRole(.link)
+        documentation.setAccessibilityLabel(guide)
+        let instructions = SettingsForm.note(
+            L10n.text("Добавляйте только доверенные файлы .js. Новые скрипты выключены по умолчанию."),
+            width: SettingsForm.rowWidth - 210
+        )
+        let scripts = PageScript.available
+        let custom = scripts.filter { !$0.isBuiltIn }
+        let intro: NSView
+        if custom.isEmpty {
+            let emptyState = SettingsForm.label(L10n.text("Пока нет пользовательских скриптов"), weight: .medium)
+            intro = SettingsForm.vertical([emptyState, instructions], spacing: 3)
+        } else {
+            intro = instructions
+        }
+        let controls = SettingsForm.horizontal([addScript, actions], spacing: 6)
+        var customRows: [NSView] = [SettingsForm.row(intro, controls, height: 62)]
+        if !custom.isEmpty {
+            customRows += pageScriptRows(custom)
+            customRows.append(SettingsForm.row(SettingsForm.note(
+                L10n.text("Изменения скрипта без функции очистки исчезнут после перезагрузки страницы.")
+            ), height: 40))
+        }
+        return SettingsForm.pane([
+            SettingsForm.section(L10n.text("Встроенные скрипты"), pageScriptRows(scripts.filter(\.isBuiltIn))),
+            SettingsForm.vertical([
+                SettingsForm.section(L10n.text("Пользовательские скрипты"), customRows),
+                documentation
+            ], spacing: 7)
+        ])
+    }
+
+    @objc private func showPageScriptActions(_ sender: NSButton) {
+        let menu = NSMenu()
+        menu.addItem(withTitle: L10n.text("Открыть папку скриптов"),
+                     action: #selector(openPageScriptsFolder), keyEquivalent: "").target = self
+        menu.addItem(withTitle: L10n.text("Обновить список"),
+                     action: #selector(refreshPageScripts), keyEquivalent: "").target = self
+        menu.popUp(positioning: nil, at: NSPoint(x: sender.bounds.minX, y: sender.bounds.minY), in: sender)
+    }
+
+    private func pageScriptRows(_ scripts: [PageScript]) -> [NSView] {
+        if scripts.isEmpty {
+            return [SettingsForm.row(SettingsForm.note(L10n.text("Здесь пока нет скриптов.")))]
+        }
+        let header = SettingsForm.row(
+            SettingsForm.label(L10n.text("Скрипт"), weight: .semibold),
+            SettingsForm.label(L10n.text("Включён"), weight: .semibold)
+        )
+        let rows = scripts.map { script in
+            let title = SettingsForm.label(script.title, weight: .medium)
+            title.lineBreakMode = .byTruncatingTail
+            title.widthAnchor.constraint(lessThanOrEqualToConstant: SettingsForm.rowWidth - 90).isActive = true
+            let details = SettingsForm.vertical([
+                title,
+                SettingsForm.note(script.description, width: SettingsForm.rowWidth - 90)
+            ], spacing: 2)
+            let toggle = NSSwitch()
+            toggle.identifier = .init(script.id)
+            toggle.state = script.isEnabled(in: defaults) ? .on : .off
+            toggle.setAccessibilityLabel(script.title)
+            toggle.target = self
+            toggle.action = #selector(changePageScript(_:))
+            return SettingsForm.row(details, toggle, height: 50)
+        }
+        return [header] + rows
+    }
+
+    @objc private func addPageScript() {
+        guard let window else { return }
+        let panel = NSOpenPanel()
+        panel.title = L10n.text("Добавить скрипт…")
+        panel.prompt = L10n.text("Добавить")
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.javaScript]
+        panel.beginSheetModal(for: window) { [weak self] response in
+            guard let self, response == .OK, let url = panel.url else { return }
+            do {
+                try PageScript.importCustomScript(from: url)
+                refreshPageScripts()
+            } catch {
+                let alert = NSAlert(error: error)
+                alert.messageText = L10n.text("Не удалось добавить скрипт")
+                alert.beginSheetModal(for: window, completionHandler: nil)
+            }
+        }
+    }
+
+    @objc private func openPageScriptDocumentation() {
+        let url = URL(string: "https://github.com/DiegoV71/Companion-Chat/blob/main/docs/page-scripts.md")!
+        NSWorkspace.shared.open(url)
+    }
+
+    @objc private func openPageScriptsFolder() {
+        do {
+            try PageScript.openCustomDirectory()
+        } catch {
+            guard let window else { return }
+            let alert = NSAlert(error: error)
+            alert.messageText = L10n.text("Не удалось открыть папку скриптов")
+            alert.beginSheetModal(for: window, completionHandler: nil)
+        }
+    }
+
+    @objc private func refreshPageScripts() {
+        PageScript.refresh()
+        showPane(.pageScripts)
+    }
+
+    @objc private func changePageScript(_ sender: NSSwitch) {
+        guard let id = sender.identifier?.rawValue,
+              let script = PageScript.available.first(where: { $0.id == id }) else { return }
+        script.setEnabled(sender.state == .on, in: defaults)
     }
 
     private func makeAPIPane() -> NSStackView {
@@ -882,6 +1115,9 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate, NSToolbarDeleg
     }
 
     private func showPane(_ destination: Pane) {
+        if destination == .pageScripts {
+            panes[destination] = makePageScriptsPane()
+        }
         guard let window, let content = panes[destination] else { return }
         finishFieldEditing()
         finishShortcutRecording()
@@ -937,6 +1173,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate, NSToolbarDeleg
     override func showWindow(_ sender: Any?) {
         updateLaunchAtLogin()
         updateReduceMotion()
+        updateSelectionPermission()
         layoutPane()
         super.showWindow(sender)
     }
@@ -944,6 +1181,7 @@ final class SettingsWindow: NSWindowController, NSWindowDelegate, NSToolbarDeleg
     func windowDidBecomeKey(_ notification: Notification) {
         updateLaunchAtLogin()
         updateInstanceCloseConfirmation()
+        updateSelectionPermission()
     }
 
     func windowDidChangeScreen(_ notification: Notification) {

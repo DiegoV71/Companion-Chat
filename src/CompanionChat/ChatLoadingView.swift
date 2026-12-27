@@ -8,12 +8,14 @@ final class ChatPageContainer: NSView {
         case loading
         case placeholder
         case presented
+        case imagePreviewTransition
     }
 
     let loadingOverlay = NSView()
     private let loadingContent = NSStackView()
     private let animationView: LottieAnimationView?
     private weak var webContent: WKWebView?
+    private var webSizeConstraints: [NSLayoutConstraint] = []
     private var fallbackIndicator: NSProgressIndicator?
     private var state: LoadingState = .loading
     private var surfaceColor: NSColor?
@@ -95,9 +97,31 @@ final class ChatPageContainer: NSView {
 
     func addWebContent(_ view: WKWebView) {
         webContent = view
-        view.alphaValue = isShowingLoadingOverlay ? 0 : 1
+        view.alphaValue = hidesWebContent ? 0 : 1
         updateSurfaceColor()
         addSubview(view)
+        NSLayoutConstraint.activate([
+            view.leadingAnchor.constraint(equalTo: leadingAnchor),
+            view.topAnchor.constraint(equalTo: topAnchor)
+        ])
+        setWebSize(nil)
+    }
+
+    private func setWebSize(_ size: NSSize?) {
+        guard let view = webContent else { return }
+        NSLayoutConstraint.deactivate(webSizeConstraints)
+        if let size {
+            webSizeConstraints = [
+                view.widthAnchor.constraint(equalToConstant: size.width),
+                view.heightAnchor.constraint(equalToConstant: size.height)
+            ]
+        } else {
+            webSizeConstraints = [
+                view.widthAnchor.constraint(equalTo: widthAnchor),
+                view.heightAnchor.constraint(equalTo: heightAnchor)
+            ]
+        }
+        NSLayoutConstraint.activate(webSizeConstraints)
     }
 
     func setSurfaceColor(_ color: NSColor) {
@@ -106,11 +130,28 @@ final class ChatPageContainer: NSView {
     }
 
     func setLoadingState(_ state: LoadingState) {
+        if self.state == .imagePreviewTransition && state != .imagePreviewTransition { setWebSize(nil) }
         self.state = state
-        webContent?.alphaValue = isShowingLoadingOverlay ? 0 : 1
+        if state != .imagePreviewTransition { loadingOverlay.alphaValue = 1 }
+        webContent?.alphaValue = hidesWebContent ? 0 : 1
         loadingOverlay.isHidden = !isShowingLoadingOverlay
-        loadingContent.isHidden = state != .loading
+        loadingContent.isHidden = state != .loading && state != .imagePreviewTransition
         updatePlayback()
+    }
+
+    private var hidesWebContent: Bool { state == .loading || state == .placeholder }
+
+    func beginImagePreviewTransition(to size: NSSize) {
+        if state != .imagePreviewTransition { loadingOverlay.alphaValue = 0 }
+        setLoadingState(.imagePreviewTransition)
+        // Lay out ChatGPT once at its destination while the native window moves.
+        setWebSize(size)
+        layoutSubtreeIfNeeded()
+    }
+
+    func endImagePreviewTransition() {
+        guard state == .imagePreviewTransition else { return }
+        setLoadingState(.presented)
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -175,7 +216,7 @@ final class ChatPageContainer: NSView {
         loadingContent.setAccessibilityLabel(L10n.text("Загрузка ChatGPT…"))
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         fallbackIndicator?.isHidden = reduceMotion
-        let shouldAnimate = !reduceMotion && state == .loading && !isHiddenOrHasHiddenAncestor &&
+        let shouldAnimate = !reduceMotion && (state == .loading || state == .imagePreviewTransition) && !isHiddenOrHasHiddenAncestor &&
             window?.isVisible == true && window?.occlusionState.contains(.visible) == true
         guard shouldAnimate != isAnimating else { return }
         isAnimating = shouldAnimate

@@ -4,6 +4,10 @@ enum ChatScrollbarStyle {
         if (location.origin !== 'https://chatgpt.com' && location.origin !== 'https://www.chatgpt.com') return;
 
         const css = `
+            :where(html, body, *) {
+                overscroll-behavior-x: none !important;
+            }
+
             @layer companion-chat-scrollbars {
                 @media (prefers-color-scheme: dark) {
                     :root { --companion-chat-scrollbar-surface: #000; }

@@ -32,6 +32,8 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let text: String
         let sendImmediately: Bool
         var destination: Destination? = nil
+        var targetPanel: ExtraChatPanel? = nil
+        var showsInsertionToast = false
     }
 
     private enum ComposerNotice: Equatable {
@@ -59,6 +61,7 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let startingSnapFrame: NSRect?
         let startingAdjacentFrame: NSRect?
         var moved = false
+        var snap = PanelSnapHysteresis()
     }
 
     private let appInstance: AppInstance
@@ -77,18 +80,19 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private let downloadLabel = NSTextField(labelWithString: "")
     private var downloadBar: NSStackView?
     private var revealDownloadButton: NSButton?
-    private var selectionBar: NSStackView?
-    private var selectionLabel: NSTextField?
-    private var insertSelectionButton: NSButton?
-    private var copySelectionButton: NSButton?
     private var downloadNotices: [Mode: DownloadNotice] = [:]
     private var composerRequests: [ComposerRequest] = []
     private var composerNotice: ComposerNotice?
+    private weak var composerNoticePanel: ExtraChatPanel?
+    private weak var composerToastPanel: ExtraChatPanel?
+    private var insertionConfirmation: (id: UUID, panel: ExtraChatPanel?)?
     private var selectedTexts: [String] = []
     private var selectionTask: Task<Void, Never>?
     private var isCheckingNavigation = false
     private var extraPanels: [ExtraChatPanel] = []
     private var focusedExtraPanel: ExtraChatPanel? { extraPanels.first(where: \.isKeyWindow) }
+    private weak var lastUsedExtraPanel: ExtraChatPanel?
+    private var isPreparingGroupHide = false
     private let visibilityAnimation = PanelVisibilityAnimation()
     private var noticeBar: NSView?
     private var panelContent: CompanionPanelContent?
@@ -291,6 +295,7 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     private func configureWindow() {
         panel.configureShell(delegate: self)
+        panel.onDragModifiersChanged = { [weak self] event in self?.handlePanelDrag(event) }
         panel.runKeyEquivalent = { [weak self] event in
             self?.runCommand(for: event) ?? false
         }
@@ -309,34 +314,22 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
         ])
         self.downloadBar = downloads
         revealDownloadButton = revealDownload
-        let selectionLabel = NSTextField(labelWithString: "")
-        selectionLabel.lineBreakMode = .byTruncatingTail
-        selectionLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let insert = button(L10n.text("Вставить"), action: #selector(insertRetainedText))
-        let copy = button(L10n.text("Скопировать"), action: #selector(copySelection))
-        self.selectionLabel = selectionLabel
-        insertSelectionButton = insert
-        copySelectionButton = copy
-        let selection = statusBar([
-            selectionLabel, insert, copy,
-            button(L10n.text("Закрыть"), action: #selector(dismissSelection))
-        ])
-        selectionBar = selection
-        let notices = NSStackView(views: [noticeBar, downloads, selection])
+        let notices = NSStackView(views: [noticeBar, downloads])
         notices.orientation = .vertical
         notices.alignment = .leading
         notices.spacing = 0
-        for row in [noticeBar, downloads, selection] {
+        for row in [noticeBar, downloads] {
             row.widthAnchor.constraint(equalTo: notices.widthAnchor).isActive = true
         }
 
         let content = CompanionPanelContent(
             webView: chat.container, noticeBar: notices,
-            closeTarget: self, closeAction: #selector(hide),
+            closeTarget: self, closeAction: #selector(requestWindowClose), minimizeAction: #selector(hide),
             expandTarget: self, expandAction: #selector(toggleExpanded),
             newChatTarget: self, newChatAction: #selector(newChat),
             panelActionTarget: self,
             switchModeAction: #selector(switchPanelMode), newInstanceAction: #selector(openNewInstance),
+            temporaryInstanceAction: #selector(openTemporaryInstance(_:)),
             moreMenu: makePanelMenu(), controlsPlacement: controlsPlacement,
             onWindowDrag: { [weak self] event in self?.handlePanelDrag(event) }
         )
@@ -562,6 +555,7 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
         if renderedLanguage != L10n.effectiveLanguage {
             retranslateInterface()
         }
+        settings?.updateSelectionPermission()
     }
 
     private func addChatItems(to menu: NSMenu, includeOpenCommands: Bool = true) {
@@ -630,7 +624,7 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
             return !isClearingSession && conversationPage(for: item)?.conversationURL != nil &&
                 NativeChatGPT.installedApplication() != nil
         case #selector(openNewInstance):
-            return canOpenNewInstance
+            return canOpenNewInstance(from: focusedExtraPanel)
         case #selector(openChatMode):
             item.state = showsCodexMode ? .off : .on
             return canChangeMode
@@ -668,8 +662,18 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     private func handlePanelShortcut(_ event: NSEvent) -> NSEvent? {
         let inPrimary = event.window === panel && panel.attachedSheet == nil && !chat.isChoosingAttachment
-        let inExtra = focusedExtraPanel?.isBusy == false
+        let extra = focusedExtraPanel
+        let inExtra = extra?.isBusy == false
         guard inPrimary || inExtra else { return event }
+
+        let modifiers = event.modifierFlags.intersection([.control, .shift, .option, .command, .function])
+        if event.keyCode == UInt16(kVK_ANSI_D), modifiers == [.control, .shift], !isClearingSession,
+           let page = inExtra ? extra?.page : (showsCodexMode ? nil : chat), page.canStartDictation {
+            // Consume the hardware event before WebKit can also handle its shortcut.
+            if !event.isARepeat { page.startDictation() }
+            return nil
+        }
+
         let handled = hotkey.handleLocalKey(event, shortcut: shortcut) ||
             codexHotkey.handleLocalKey(event, shortcut: codexShortcut)
         return handled ? nil : event
@@ -729,14 +733,20 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
             error?.pointee = L10n.text("Веб-сеанс уже очищается.") as NSString
             return
         }
-        enqueueComposerText(selection)
+        enqueueComposerText(selection, showsInsertionToast: true)
     }
 
     private func enqueueComposerText(
-        _ text: String, sendImmediately: Bool = false, focus: Bool = true, destination: ComposerRequest.Destination? = nil
+        _ text: String, sendImmediately: Bool = false, focus: Bool = true,
+        destination: ComposerRequest.Destination? = nil, targetPanel: ExtraChatPanel? = nil,
+        showsInsertionToast: Bool = false
     ) {
         guard !isClearingSession else { return }
-        composerRequests.append(ComposerRequest(text: text, sendImmediately: sendImmediately, destination: destination))
+        insertionConfirmation = nil
+        composerRequests.append(ComposerRequest(
+            text: text, sendImmediately: sendImmediately, destination: destination,
+            targetPanel: targetPanel, showsInsertionToast: showsInsertionToast
+        ))
         if focus, panel.attachedSheet == nil, !chat.isChoosingAttachment, !isCheckingNavigation {
             openMode(.chat)
         }
@@ -751,6 +761,7 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
                 await deliverComposerRequest(request)
                 guard !Task.isCancelled else { return }
                 composerRequests.removeFirst()
+                if !composerRequests.isEmpty { updateSelectionNotice() }
             }
         }
         updateSelectionNotice()
@@ -764,9 +775,17 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
                 retainComposerText(request.text, notice: .newChatUnavailable)
                 return
             }
-            if mode == .chat, panel.isKeyWindow, panel.attachedSheet == nil, !isCheckingNavigation {
+            if let target = request.targetPanel {
+                guard extraPanels.contains(where: { $0 === target }) else { break }
+                if mode == .chat, !showsCodexMode, target.isVisible, !target.isConcealing, target.canChangeMode,
+                   await target.regularPage.insertSelection(request.text) {
+                    confirmSelectionInsertion(request)
+                    return
+                }
+            } else if mode == .chat, panel.isVisible, !visibilityAnimation.isConcealing,
+                      panel.attachedSheet == nil, !isCheckingNavigation {
                 if request.sendImmediately {
-                    let result = await regularChat.submitExternalPrompt(request.text)
+                    let result = panel.isKeyWindow ? await regularChat.submitExternalPrompt(request.text) : .notReady
                     guard !Task.isCancelled else { return }
                     switch result {
                     case .sent:
@@ -776,6 +795,7 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
                         return
                     case .insertedWithoutSending:
                         composerNotice = .insertedWithoutSending
+                        composerNoticePanel = nil
                         return
                     case .uncertain:
                         retainComposerText(request.text, notice: .uncertainSend)
@@ -784,27 +804,83 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
                         break
                     }
                 } else if await regularChat.insertSelection(request.text) {
+                    confirmSelectionInsertion(request)
                     return
                 }
             }
             do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
         }
         if !Task.isCancelled {
-            retainComposerText(request.text, notice: request.sendImmediately ? .sendBlocked : .insertionUnavailable)
+            retainComposerText(
+                request.text, notice: request.sendImmediately ? .sendBlocked : .insertionUnavailable,
+                targetPanel: request.targetPanel
+            )
         }
     }
 
-    private func retainComposerText(_ text: String, notice: ComposerNotice) {
+    private func retainComposerText(
+        _ text: String, notice: ComposerNotice, targetPanel: ExtraChatPanel? = nil
+    ) {
+        insertionConfirmation = nil
         selectedTexts.append(text)
         composerNotice = notice
+        composerNoticePanel = targetPanel
     }
 
     private func updateSelectionNotice() {
-        selectionBar?.isHidden = mode != .chat || composerNotice == nil || selectionTask != nil
-        selectionLabel?.stringValue = composerNotice?.title ?? ""
-        selectionLabel?.toolTip = composerNotice?.title
-        insertSelectionButton?.isHidden = selectedTexts.isEmpty || composerNotice != .sendBlocked
-        copySelectionButton?.isHidden = selectedTexts.isEmpty
+        composerToastPanel?.setToast(nil)
+        composerToastPanel = nil
+        panelContent?.setToast(nil)
+        guard mode == .chat else { return }
+        if let request = composerRequests.first {
+            if request.showsInsertionToast {
+                showSelectionToast(
+                    PanelToast(title: L10n.text("Вставляю выделенный текст…")), in: request.targetPanel
+                )
+            }
+            return
+        }
+        if let confirmation = insertionConfirmation {
+            showSelectionToast(
+                PanelToast(title: L10n.text("Выделенный текст вставлен"), severity: .success), in: confirmation.panel
+            )
+            return
+        }
+        guard let composerNotice, selectionTask == nil else { return }
+
+        var actions: [NSButton] = []
+        if !selectedTexts.isEmpty {
+            if composerNotice == .sendBlocked {
+                actions.append(button(L10n.text("Вставить"), action: #selector(insertRetainedText)))
+            }
+            actions.append(button(L10n.text("Скопировать"), action: #selector(copySelection)))
+        }
+        let toast = PanelToast(
+            title: composerNotice.title, severity: composerNotice == .insertedWithoutSending ? .info : .warning,
+            actions: actions, dismiss: button(L10n.text("Закрыть"), action: #selector(dismissSelection))
+        )
+        showSelectionToast(toast, in: composerNoticePanel)
+    }
+
+    private func showSelectionToast(_ toast: PanelToast, in panel: ExtraChatPanel?) {
+        if let target = panel, extraPanels.contains(where: { $0 === target }) {
+            target.setToast(toast)
+            composerToastPanel = target
+        } else {
+            panelContent?.setToast(toast)
+        }
+    }
+
+    private func confirmSelectionInsertion(_ request: ComposerRequest) {
+        guard request.showsInsertionToast, !Task.isCancelled else { return }
+        let id = UUID()
+        insertionConfirmation = (id, request.targetPanel)
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.6))
+            guard let self, insertionConfirmation?.id == id else { return }
+            insertionConfirmation = nil
+            updateSelectionNotice()
+        }
     }
 
     @objc private func insertRetainedText() {
@@ -822,6 +898,8 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
     @objc private func dismissSelection() {
         selectedTexts.removeAll()
         composerNotice = nil
+        composerNoticePanel = nil
+        insertionConfirmation = nil
         updateSelectionNotice()
     }
 
@@ -833,6 +911,14 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     private var canHideFromShortcut: Bool {
         NSApp.isActive && panel.isKeyWindow && panel.isVisible && !visibilityAnimation.isConcealing
+    }
+
+    private func frontmostSelectedText() -> String? {
+        guard defaults.bool(forKey: SelectionShortcut.enabledKey),
+              !isClearingSession, !isCheckingNavigation, panel.attachedSheet == nil, !chat.isChoosingAttachment,
+              let source = NSWorkspace.shared.frontmostApplication,
+              source.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return nil }
+        return SelectionShortcut.selectedText(in: source)
     }
 
     private func togglePanel() {
@@ -851,20 +937,29 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
             if (canHideFromShortcut || (NSApp.isActive && focusedExtraPanel != nil)),
                       panel.isVisible, !visibilityAnimation.isConcealing,
                       extraPanels.allSatisfy({ $0.isVisible && !$0.isConcealing }) {
-                if focusedExtraPanel != nil { panel.makeKeyAndOrderFront(nil) }
+                if focusedExtraPanel != nil {
+                    // The primary panel restores the external app's focus after hiding the group.
+                    isPreparingGroupHide = true
+                    panel.makeKeyAndOrderFront(nil)
+                    isPreparingGroupHide = false
+                }
                 for instance in extraPanels { instance.hide() }
                 hide()
             } else {
-                show(includeExtra: true)
+                show(includeExtra: true, fromShortcut: true)
             }
             return
         }
         if mode != .chat {
+            let selection = canChangeMode ? frontmostSelectedText() : nil
             openMode(.chat, fromShortcut: true)
+            if let selection, !showsCodexMode {
+                enqueueComposerText(selection, focus: false, showsInsertionToast: true)
+            }
         } else if canHideFromShortcut {
             hide()
         } else {
-            show()
+            show(includeExtra: false, fromShortcut: true)
         }
     }
 
@@ -891,14 +986,15 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
         show(includeExtra: false)
     }
 
-    private func show(includeExtra: Bool) {
+    private func show(includeExtra: Bool, fromShortcut: Bool = false) {
         let minutes = defaults.integer(forKey: "resetMinutes")
         guard !isCheckingReset else { return }
         let cursor = NSEvent.mouseLocation
+        let selection = fromShortcut && !showsCodexMode ? frontmostSelectedText() : nil
+        let targetPanel = selection != nil && includeExtra ? lastUsedExtraPanel : nil
         guard !panel.isVisible, minutes > 0, let hiddenAt,
               Date().timeIntervalSince(hiddenAt) >= TimeInterval(minutes * 60) else {
-            showPanel(cursor: cursor)
-            if includeExtra { showExtraPanels() }
+            revealPanels(cursor: cursor, includeExtra: includeExtra, selection: selection, targetPanel: targetPanel)
             return
         }
         isCheckingReset = true
@@ -909,8 +1005,19 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
             isCheckingReset = false
             guard page === chat, !panel.isVisible, !isClearingSession else { return }
             if shouldReset { page.load(mode.homeURL) }
-            showPanel(cursor: cursor)
-            if includeExtra { showExtraPanels() }
+            revealPanels(cursor: cursor, includeExtra: includeExtra, selection: selection, targetPanel: targetPanel)
+        }
+    }
+
+    private func revealPanels(
+        cursor: NSPoint, includeExtra: Bool, selection: String?, targetPanel: ExtraChatPanel?
+    ) {
+        let selection = showsCodexMode ? nil : selection
+        let target = selection != nil ? targetPanel : nil
+        showPanel(focusChat: target == nil, cursor: cursor)
+        if includeExtra { showExtraPanels(focusing: target) }
+        if let selection {
+            enqueueComposerText(selection, focus: false, targetPanel: target, showsInsertionToast: true)
         }
     }
 
@@ -923,38 +1030,62 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     private func showExtraPanel(_ instance: ExtraChatPanel, focus: Bool) {
         let reposition = !placement.settings.rememberPosition && !instance.isVisible
-        instance.show(nextTo: frameBeforeExpansion ?? panel.frame, focus: focus, reposition: reposition)
+        instance.show(nextTo: frameBeforeExpansion ?? panel.chatFrame, focus: focus, reposition: reposition)
     }
 
-    private var canOpenNewInstance: Bool {
+    private func canOpenNewInstance(from source: ExtraChatPanel?) -> Bool {
         guard !isClearingSession else { return false }
-        if let source = focusedExtraPanel { return !source.isBusy }
+        if let source { return !source.isBusy }
         return panel.attachedSheet == nil && !chat.isChoosingAttachment
     }
 
     @objc private func openNewInstance() {
-        guard canOpenNewInstance else { return }
-        let parent = focusedExtraPanel
-        if parent == nil, !panel.isVisible || !NSApp.isActive { showPanel(focusChat: false) }
-        let parentFrame = parent?.frame ?? panel.frame
+        createInstance(temporary: false, source: focusedExtraPanel)
+    }
+
+    @objc private func openTemporaryInstance(_ sender: NSButton) {
+        // A secondary click can leave a different panel key.
+        createInstance(temporary: true, source: sender.window?.delegate as? ExtraChatPanel)
+    }
+
+    private func createInstance(temporary: Bool, source: ExtraChatPanel?) {
+        guard canOpenNewInstance(from: source) else { return }
+        if temporary, mode == .codex, !changeMode(to: .chat) { return }
+        if source == nil, !panel.isVisible || !NSApp.isActive { showPanel(focusChat: false) }
+        let parentFrame = source?.normalFrame ?? frameBeforeExpansion ?? panel.chatFrame
         let number = (extraPanels.map(\.number).max() ?? 0) + 1
         let extra = ExtraChatPanel(
             number: number,
+            temporary: temporary,
             dataStore: regularChat.view.configuration.websiteDataStore,
             language: renderedLanguage,
             controlsPlacement: controlsPlacement,
             panelActionTarget: self,
             switchModeAction: #selector(switchPanelMode),
             newInstanceAction: #selector(openNewInstance),
+            temporaryInstanceAction: #selector(openTemporaryInstance(_:)),
             moreMenu: makePanelMenu(instanceNumber: number),
             onClose: { [weak self] in
                 guard let self else { return }
+                if lastUsedExtraPanel?.number == number { lastUsedExtraPanel = nil }
                 extraPanels.removeAll { $0.number == number }
+                if composerNoticePanel?.number == number {
+                    composerNoticePanel = nil
+                    updateSelectionNotice()
+                }
+                if insertionConfirmation?.panel?.number == number {
+                    insertionConfirmation = nil
+                    updateSelectionNotice()
+                }
                 if NSApp.isActive, NSApp.keyWindow == nil { focusAfterClosingExtra() }
             },
             onHide: { [weak self] in self?.focusAfterClosingExtra() }
         )
         extra.runKeyEquivalent = { [weak self] event in self?.runCommand(for: event) ?? false }
+        extra.onBecomeKey = { [weak self] focused in
+            guard let self, !isPreparingGroupHide, !focused.isConcealing else { return }
+            lastUsedExtraPanel = focused
+        }
         extra.neighboringFrames = { [weak self] in
             guard let self else { return [] }
             var frames = extraPanels.filter { $0.number != number && $0.isVisible && !$0.isConcealing }.map(\.frame)
@@ -1066,18 +1197,26 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        hide()
+        requestWindowClose()
         return false
     }
 
+    @objc private func requestWindowClose() {
+        if !chat.requestImagePreviewClose() { hide() }
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        if !isPreparingGroupHide, !visibilityAnimation.isConcealing { lastUsedExtraPanel = nil }
+    }
+
     func windowDidMove(_ notification: Notification) {
-        if panel.isVisible, !isApplyingFrame, frameBeforeExpansion == nil {
+        if panel.isVisible, !panel.isShowingImagePreview, !isApplyingFrame, panelDrag == nil, frameBeforeExpansion == nil {
             placement.didMove(to: panel.frame)
         }
     }
 
     func windowDidResize(_ notification: Notification) {
-        if panel.isVisible, !isApplyingFrame, frameBeforeExpansion == nil {
+        if panel.isVisible, !panel.isShowingImagePreview, !isApplyingFrame, frameBeforeExpansion == nil {
             if placement.didResize(to: panel.frame) {
                 settings?.updatePlacement(placement.settings)
                 for instance in extraPanels {
@@ -1088,12 +1227,14 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     func windowWillStartLiveResize(_ notification: Notification) {
+        guard !panel.isShowingImagePreview else { return }
         cancelPanelDrag()
         if !isApplyingFrame { finishExpansion() }
     }
 
     private func handlePanelDrag(_ event: NSEvent) {
-        let pointer = panel.convertPoint(toScreen: event.locationInWindow)
+        guard !panel.isShowingImagePreview else { return }
+        let pointer = NSEvent.mouseLocation
         if event.type == .leftMouseDown {
             cancelPanelDrag()
             let frame = panel.frame
@@ -1105,20 +1246,31 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
         }
 
         guard var drag = panelDrag else { return }
-        let frame = drag.frame.offsetBy(dx: pointer.x - drag.pointer.x, dy: pointer.y - drag.pointer.y)
+        let frame = event.type == .flagsChanged ? panel.frame
+            : drag.frame.offsetBy(dx: pointer.x - drag.pointer.x, dy: pointer.y - drag.pointer.y)
         if event.type == .leftMouseDragged {
             drag.moved = drag.moved || frame != drag.frame
-            panelDrag = drag
-            guard drag.moved else { return }
-            applyFrame(frame)
-            snapPreview.show(snapTarget(for: frame, drag: drag))
-        } else if event.type == .leftMouseUp {
+        }
+        if event.type == .leftMouseUp, !drag.moved {
             cancelPanelDrag()
-            guard drag.moved else { return }
-            let target = snapTarget(for: frame, drag: drag)
+            return
+        }
+        guard drag.moved else { return }
+        let tracking = drag
+        let target = drag.snap.target(
+            for: frame, enabled: drag.canSnap && !event.modifierFlags.contains(.option),
+            canRetain: { WindowPlacement.screen(containing: $0) == WindowPlacement.screen(containing: frame) },
+            nearest: { snapTarget(for: frame, drag: tracking) }
+        )
+        if event.type == .leftMouseUp {
+            cancelPanelDrag()
             let animateSnap = target != nil && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             applyFrame(target ?? frame, animated: animateSnap)
             if frameBeforeExpansion == nil { placement.didMove(to: panel.frame) }
+        } else {
+            panelDrag = drag
+            if event.type == .leftMouseDragged { panel.setFrameOrigin(frame.origin) }
+            snapPreview.show(target)
         }
     }
 
@@ -1152,7 +1304,7 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
             extraPanel.requestToggleExpanded()
             return
         }
-        guard panel.isVisible, panel.attachedSheet == nil else { return }
+        guard panel.isVisible, !panel.isShowingImagePreview, panel.attachedSheet == nil else { return }
         cancelPanelDrag()
         if let frame = frameBeforeExpansion {
             applyFrame(placement.constrainVisible(frame))
@@ -1177,6 +1329,7 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     private func resizePanel(to size: NSSize, preservingExpansion: Bool = false) {
+        guard !panel.isShowingImagePreview else { return }
         let previous = frameBeforeExpansion ?? panel.frame
         let resized = placement.frameForResizing(previous, to: size)
         if preservingExpansion, frameBeforeExpansion != nil {

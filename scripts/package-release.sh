@@ -59,6 +59,7 @@ executable="$bundle/Contents/MacOS/$executable_name"
     "$bundle/Contents/Resources"
 embed_sparkle "$binary_directory" "$bundle" "$sparkle_artifact"
 embed_lottie "$binary_directory" "$bundle" "$scratch_path/checkouts/lottie-spm"
+embed_page_script_resources "$binary_directory" "$bundle"
 /usr/bin/plutil -lint "$bundle/Contents/Info.plist" >&2
 architectures="$(/usr/bin/xcrun lipo -archs "$executable")"
 case "$architectures" in

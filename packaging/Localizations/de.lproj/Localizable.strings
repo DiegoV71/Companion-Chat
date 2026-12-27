@@ -216,6 +216,12 @@
 "Показать в Finder" = "Im Finder zeigen";
 "Скопировать" = "Kopieren";
 "Выделите текст и попробуйте снова." = "Wähle Text aus und versuche es erneut.";
+"Вставляю выделенный текст…" = "Ausgewählten Text einfügen …";
+"Выделенный текст вставлен" = "Ausgewählter Text eingefügt";
+"Вставлять выделенный текст при открытии чата" = "Auswahl beim Öffnen einfügen";
+"Универсальный доступ: разрешён" = "Zugriff erlaubt";
+"Универсальный доступ: не разрешён" = "Zugriff nicht erlaubt";
+"Дать разрешение…" = "Zugriff erlauben …";
 "Покинуть текущую страницу?" = "Diese Seite verlassen?";
 "В текущем чате есть черновик, вложение или незавершённый ответ. При переходе они могут пропасть." = "Dieser Chat enthält einen Entwurf, einen Anhang oder eine laufende Antwort. Beim Verlassen können sie verloren gehen.";
 "Остаться" = "Hier bleiben";
@@ -223,6 +229,7 @@
 "Дополнительный чат" = "Zusätzlicher Chat";
 "Свернуть окно" = "Fenster minimieren";
 "New Instance" = "Neue Instanz";
+"Правый клик открывает временный чат" = "Rechtsklick öffnet einen temporären Chat";
 "Подтверждать закрытие дополнительных окон" = "Schließen zusätzlicher Fenster bestätigen";
 "Закрыть дополнительное окно %d?" = "Zusätzliches Fenster %d schließen?";
 "Черновик и состояние этого окна будут потеряны. Сохранённые диалоги останутся в истории ChatGPT." = "Der Entwurf und der Zustand dieses Fensters gehen verloren. Gespeicherte Unterhaltungen bleiben im ChatGPT-Verlauf.";
@@ -262,3 +269,44 @@
 "Вставить в новый чат" = "In neuen Chat einfügen";
 "Отправить в новый чат" = "Im neuen Chat senden";
 "В основной панели prompt использует текущий чат, new-chat создаёт новый. Передайте text в URL-кодировке. Флаг send=true отправляет промпт, если поле пустое, нет вложений и не идёт ответ." = "Im Hauptfenster nutzt prompt den aktuellen Chat, new-chat öffnet einen neuen. Kodieren Sie text für URLs. send=true sendet nur bei leerem Eingabefeld, ohne Anhänge und ohne laufende Antwort.";
+
+"Скрипты страниц" = "Seitenskripte";
+"Компактное поле ввода" = "Kompaktes Eingabefeld";
+"Поле ввода у края окна" = "Eingabefeld bis zum Fensterrand";
+"Убирает внешние отступы и нижнее скругление поля ввода." = "Entfernt die seitlichen und unteren Abstände sowie die unteren Rundungen.";
+"Компактный чат" = "Kompakter Chat";
+"Поле ввода растёт от одной до трёх строк." = "Das Eingabefeld wächst von einer auf drei Zeilen.";
+"Уменьшает отступ и скрывает опрос о полезности разговора." = "Verringert den Abstand und blendet die Umfrage zur Nützlichkeit des Chats aus.";
+"Скрипт" = "Skript";
+"Включён" = "Aktiv";
+"К началу ответа" = "Zum Antwortanfang";
+"Добавляет кнопку рядом с меню действий ответа." = "Fügt eine Schaltfläche neben dem Aktionsmenü der Antwort hinzu.";
+"Скрывать боковую панель" = "Seitenleiste ausblenden";
+"Скрывает боковую панель ChatGPT и кнопку её открытия." = "Blendet die ChatGPT-Seitenleiste und die Schaltfläche zum Öffnen aus.";
+
+"Микрофон" = "Mikrofon";
+"Эхоподавление при диктовке" = "Echounterdrückung beim Diktieren";
+"Эхоподавление может задержать начало записи при голосовом вводе." = "Die Echounterdrückung kann den Start der Sprachaufnahme verzögern.";
+"Разрешить сайту %@ использовать микрофон?" = "Darf %@ das Mikrofon verwenden?";
+"Разрешение сохранится для этого сайта." = "Deine Entscheidung wird für diese Website gespeichert.";
+"Разрешить" = "Erlauben";
+"Не разрешать" = "Nicht erlauben";
+"Открыть папку скриптов" = "Skriptordner öffnen";
+"Обновить список" = "Liste aktualisieren";
+"Встроенные скрипты" = "Integrierte Skripte";
+"Пользовательские скрипты" = "Eigene Skripte";
+"Действия со скриптами" = "Skriptaktionen";
+"Пока нет пользовательских скриптов" = "Noch keine eigenen Skripte";
+"Руководство по скриптам" = "Anleitung für Seitenskripte";
+"Добавить скрипт…" = "Skript hinzufügen …";
+"Добавить" = "Hinzufügen";
+"Документация на GitHub" = "Dokumentation auf GitHub";
+"Добавляйте только доверенные файлы .js. Новые скрипты выключены по умолчанию." = "Füge nur vertrauenswürdige .js-Dateien hinzu. Neue Skripte sind standardmäßig deaktiviert.";
+"Здесь пока нет скриптов." = "Noch keine Skripte.";
+"Не удалось добавить скрипт" = "Skript konnte nicht hinzugefügt werden";
+"Изменения скрипта без функции очистки исчезнут после перезагрузки страницы." = "Änderungen durch Skripte ohne Aufräumfunktion werden beim Neuladen der Seite entfernt.";
+"Не удалось открыть папку скриптов" = "Skriptordner konnte nicht geöffnet werden";
+
+"Не удалось открыть выбранное изображение." = "Das ausgewählte Bild konnte nicht geöffnet werden.";
+
+"Не удалось открыть инструменты ChatGPT." = "Die ChatGPT-Werkzeuge konnten nicht geöffnet werden.";

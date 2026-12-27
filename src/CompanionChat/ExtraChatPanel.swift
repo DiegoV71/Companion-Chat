@@ -27,6 +27,7 @@ final class ExtraChatPanel: NSObject, NSWindowDelegate {
         let startingScreenFrame: NSRect?
         let startingAdjacentFrame: NSRect?
         var moved = false
+        var snap = PanelSnapHysteresis()
     }
 
     private struct ShowRequest {
@@ -46,6 +47,7 @@ final class ExtraChatPanel: NSObject, NSWindowDelegate {
     private weak var panelActionTarget: AnyObject?
     private let switchModeAction: Selector
     private let newInstanceAction: Selector
+    private let temporaryInstanceAction: Selector
     private var language: AppLanguage
     private var controlsPlacement: PanelControlsPlacement
     private var panelContent: CompanionPanelContent?
@@ -91,6 +93,7 @@ final class ExtraChatPanel: NSObject, NSWindowDelegate {
     var isBusy: Bool { window.attachedSheet != nil || page.isChoosingAttachment }
     var canChangeMode: Bool { !isTerminated && !isBusy && !isCheckingNavigation }
     var frame: NSRect { window.frame }
+    var normalFrame: NSRect { frameBeforeExpansion ?? window.chatFrame }
     var neighboringFrames: (() -> [NSRect])?
     var screenSnapFrame: ((NSRect, NSRect?) -> NSRect?)?
     var animationSettings: () -> PanelAnimationSettings = { PanelAnimationSettings() }
@@ -99,14 +102,17 @@ final class ExtraChatPanel: NSObject, NSWindowDelegate {
     var prepareNewChat: () -> Bool = { true }
     var onSiteCodexModeChange: ((Bool) -> Void)?
     var onRememberSize: ((NSSize) -> Void)?
+    var onBecomeKey: ((ExtraChatPanel) -> Void)?
     var runKeyEquivalent: ((NSEvent) -> Bool)? {
         get { window.runKeyEquivalent }
         set { window.runKeyEquivalent = newValue }
     }
 
     init(
-        number: Int, dataStore: WKWebsiteDataStore, language: AppLanguage, controlsPlacement: PanelControlsPlacement,
+        number: Int, temporary: Bool, dataStore: WKWebsiteDataStore,
+        language: AppLanguage, controlsPlacement: PanelControlsPlacement,
         panelActionTarget: AnyObject, switchModeAction: Selector, newInstanceAction: Selector,
+        temporaryInstanceAction: Selector,
         moreMenu: NSMenu, onClose: @escaping () -> Void, onHide: @escaping () -> Void
     ) {
         self.number = number
@@ -116,10 +122,12 @@ final class ExtraChatPanel: NSObject, NSWindowDelegate {
         self.panelActionTarget = panelActionTarget
         self.switchModeAction = switchModeAction
         self.newInstanceAction = newInstanceAction
+        self.temporaryInstanceAction = temporaryInstanceAction
         self.onClose = onClose
         self.onHide = onHide
         super.init()
         window.configureShell(delegate: self)
+        window.onDragModifiersChanged = { [weak self] event in self?.handleWindowDrag(event) }
         window.cancelAction = { [weak self] in
             guard let self, !isBusy else { return false }
             if panelContent?.cancelInstanceRename() == true { return true }
@@ -137,7 +145,7 @@ final class ExtraChatPanel: NSObject, NSWindowDelegate {
         pageNoticeRow.isHidden = true
         configureContent(moreMenu: moreMenu)
         connectPage(regularPage, for: .chat)
-        regularPage.load(ChatWebView.homeURL)
+        regularPage.load(temporary ? ChatWebView.temporaryChatURL : ChatWebView.homeURL)
     }
 
     func show(nextTo primaryFrame: NSRect, focus: Bool, reposition: Bool = false) {
@@ -227,6 +235,7 @@ final class ExtraChatPanel: NSObject, NSWindowDelegate {
     }
 
     func applyConfiguredSize(_ size: NSSize, preservingExpansion: Bool = false) {
+        guard !window.isShowingImagePreview else { return }
         let previous = frameBeforeExpansion ?? window.frame
         let target: NSRect
         if let screen = window.screen ?? NSScreen.main {
@@ -308,7 +317,16 @@ final class ExtraChatPanel: NSObject, NSWindowDelegate {
         return false
     }
 
+    func windowDidBecomeKey(_ notification: Notification) {
+        onBecomeKey?(self)
+    }
+
+    func setToast(_ toast: NSView?) {
+        panelContent?.setToast(toast)
+    }
+
     func windowWillStartLiveResize(_ notification: Notification) {
+        guard !window.isShowingImagePreview else { return }
         cancelWindowDrag()
         liveResizeStartSize = window.frame.size
         frameBeforeExpansion = nil
@@ -318,7 +336,7 @@ final class ExtraChatPanel: NSObject, NSWindowDelegate {
     func windowDidEndLiveResize(_ notification: Notification) {
         let startingSize = liveResizeStartSize
         liveResizeStartSize = nil
-        guard let startingSize, window.frame.size != startingSize else { return }
+        guard !window.isShowingImagePreview, let startingSize, window.frame.size != startingSize else { return }
         onRememberSize?(window.frame.size)
     }
 
@@ -342,7 +360,7 @@ final class ExtraChatPanel: NSObject, NSWindowDelegate {
     }
 
     @objc func requestToggleExpanded() {
-        guard !isBusy, let screen = window.screen else { return }
+        guard !isBusy, !window.isShowingImagePreview, let screen = window.screen else { return }
         cancelWindowDrag()
         if let frameBeforeExpansion {
             self.frameBeforeExpansion = nil
@@ -365,7 +383,8 @@ final class ExtraChatPanel: NSObject, NSWindowDelegate {
             expandTarget: self, expandAction: #selector(requestToggleExpanded),
             newChatTarget: self, newChatAction: #selector(requestNewChat),
             panelActionTarget: panelActionTarget, switchModeAction: switchModeAction,
-            newInstanceAction: newInstanceAction, instanceNumber: number,
+            newInstanceAction: newInstanceAction, temporaryInstanceAction: temporaryInstanceAction,
+            instanceNumber: number,
             instanceName: instanceName, onInstanceNameChange: { [weak self] name in
                 self?.instanceName = name
                 self?.updateWindowTitle()
@@ -403,6 +422,10 @@ final class ExtraChatPanel: NSObject, NSWindowDelegate {
     }
 
     private func connectPage(_ page: ChatWebView, for mode: Mode) {
+        page.onConversationURLChange = { [weak self, weak page] _ in
+            guard let self, let page, page === self.page else { return }
+            panelContent?.setTemporaryChat(page.isTemporaryChat)
+        }
         page.onSiteCodexModeChange = { [weak self] isCodex in
             self?.onSiteCodexModeChange?(isCodex)
         }
@@ -443,6 +466,7 @@ final class ExtraChatPanel: NSObject, NSWindowDelegate {
 
     private func updatePagePresentation() {
         let presentation = pagePresentations[mode]
+        panelContent?.setTemporaryChat(page.isTemporaryChat)
         panelContent?.setCodexMode(isCodexMode || siteCodexMode)
         panelContent?.setPageColors(
             backgroundColor: presentation?.colors?.backgroundColor,
@@ -502,6 +526,7 @@ final class ExtraChatPanel: NSObject, NSWindowDelegate {
 
     @objc func requestClose() {
         guard !isBusy, !isTerminated else { return }
+        if page.requestImagePreviewClose() { return }
         let preference = "suppressInstanceCloseConfirmation"
         let defaults = UserDefaults.standard
         if defaults.bool(forKey: preference) {
@@ -565,7 +590,8 @@ final class ExtraChatPanel: NSObject, NSWindowDelegate {
     }
 
     private func handleWindowDrag(_ event: NSEvent) {
-        let pointer = window.convertPoint(toScreen: event.locationInWindow)
+        guard !window.isShowingImagePreview else { return }
+        let pointer = NSEvent.mouseLocation
         if event.type == .leftMouseDown {
             cancelWindowDrag()
             let frame = window.frame
@@ -579,19 +605,30 @@ final class ExtraChatPanel: NSObject, NSWindowDelegate {
         }
 
         guard var drag = windowDrag else { return }
-        let frame = drag.frame.offsetBy(dx: pointer.x - drag.pointer.x, dy: pointer.y - drag.pointer.y)
+        let frame = event.type == .flagsChanged ? window.frame
+            : drag.frame.offsetBy(dx: pointer.x - drag.pointer.x, dy: pointer.y - drag.pointer.y)
         if event.type == .leftMouseDragged {
             drag.moved = drag.moved || frame != drag.frame
-            windowDrag = drag
-            guard drag.moved else { return }
-            window.setFrame(frame, display: true)
-            snapPreview.show(snapTarget(for: frame, drag: drag))
-        } else if event.type == .leftMouseUp {
+        }
+        if event.type == .leftMouseUp, !drag.moved {
             cancelWindowDrag()
-            guard drag.moved else { return }
-            let target = snapTarget(for: frame, drag: drag)
+            return
+        }
+        guard drag.moved else { return }
+        let tracking = drag
+        let target = drag.snap.target(
+            for: frame, enabled: drag.canSnap && !event.modifierFlags.contains(.option),
+            canRetain: { WindowPlacement.screen(containing: $0) == WindowPlacement.screen(containing: frame) },
+            nearest: { snapTarget(for: frame, drag: tracking) }
+        )
+        if event.type == .leftMouseUp {
+            cancelWindowDrag()
             let animate = target != nil && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             window.setFrame(target ?? frame, display: true, animate: animate)
+        } else {
+            windowDrag = drag
+            if event.type == .leftMouseDragged { window.setFrameOrigin(frame.origin) }
+            snapPreview.show(target)
         }
     }
 
