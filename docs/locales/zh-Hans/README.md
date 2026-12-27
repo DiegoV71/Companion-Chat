@@ -6,9 +6,7 @@
 
 [English](../../../README.md) · [Русский](../ru/README.md) · [Deutsch](../de/README.md) · [Français](../fr/README.md) · **简体中文**
 
-> 本分支记录即将推出的 1.2.0 版本。已发布的版本可在[发布页面](https://github.com/DiegoV71/Companion-Chat/releases)下载。
->
-> [发行说明草稿](../../release-notes/1.2.0.md)（俄文）
+[下载 1.2.0](https://github.com/DiegoV71/Companion-Chat/releases/tag/v1.2.0) · [发行说明（俄文）](../../release-notes/1.2.0.md)
 
 在 Mac 上使用任何应用时，按下 `⌥Space` 就能打开 ChatGPT 并直接输入。聊天面板会浮在当前工作窗口上方。面板处于活动状态时，再按一次即可隐藏面板，并将焦点交还给之前的应用。
 

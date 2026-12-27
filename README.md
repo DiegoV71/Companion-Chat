@@ -6,9 +6,7 @@
 
 **English** · [Русский](docs/locales/ru/README.md) · [Deutsch](docs/locales/de/README.md) · [Français](docs/locales/fr/README.md) · [简体中文](docs/locales/zh-Hans/README.md)
 
-> This branch documents the upcoming 1.2.0 release. The live [Releases page](https://github.com/DiegoV71/Companion-Chat/releases) lists the versions available to download.
->
-> [Draft release notes](docs/release-notes/1.2.0.md) (Russian)
+[Download 1.2.0](https://github.com/DiegoV71/Companion-Chat/releases/tag/v1.2.0) · [Release notes in Russian](docs/release-notes/1.2.0.md)
 
 Press `⌥Space` from any app on your Mac to bring up ChatGPT and start typing. The panel floats above your work. Press the shortcut again while the panel is active to hide it and return focus to your previous app.
 

@@ -2,11 +2,11 @@
 
 [English](../../releasing.md) · [Русский](../ru/releasing.md) · **Deutsch** · [Français](../fr/releasing.md) · [简体中文](../zh-Hans/releasing.md)
 
-## Arbeit an 1.2.0
+## Veröffentlichung aus `main`
 
-Sammle die Änderungen in `release/1.2.0`. Ein Push dieses Branches allein startet weder einen Build noch eine Veröffentlichung. Sobald der Branch auf GitHub verfügbar ist, kannst du einen Build per Pull Request oder manuell über **Build Companion Chat** mit deaktiviertem `publish_release` prüfen. Aktualisiere den [Entwurf der Versionshinweise mit Prüfliste](../../release-notes/1.2.0.md) (Russisch).
+Ein Push auf einen Release-Branch wie `release/1.2.0` startet den Workflow nicht automatisch. Öffne zur Prüfung des vorgesehenen Commits einen Pull Request oder starte **Build Companion Chat** manuell auf diesem Branch mit deaktiviertem `publish_release`. Prüfe die von GitVersion ermittelte Version und die [Versionshinweise](../../release-notes/1.2.0.md) (Russisch).
 
-Der Branchname legt die Version eines Builds von `main` nicht fest. Prüfe vor der Veröffentlichung in einem CI-Lauf ohne Veröffentlichung, ob GitVersion für den vorgesehenen Commit `1.2.0` ausgibt. Ein Push des Versions-Tags startet die Veröffentlichung.
+Führe den Branch nach bestandenen Prüfungen mit `main` zusammen. Prüfe, ob der erfolgreiche Build auf `main` die erwartete Version meldet. Starte nach Freigabe **Build Companion Chat** für denselben Commit mit aktiviertem `publish_release` und leerem `release_tag`. Die CI erstellt den Tag (z. B. `v1.2.0`) und veröffentlicht das Release.
 
 ## Build erstellen und prüfen
 

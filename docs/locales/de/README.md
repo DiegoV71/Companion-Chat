@@ -6,9 +6,7 @@
 
 [English](../../../README.md) · [Русский](../ru/README.md) · **Deutsch** · [Français](../fr/README.md) · [简体中文](../zh-Hans/README.md)
 
-> Dieser Branch dokumentiert die kommende Version 1.2.0. Die bereits veröffentlichten Versionen sind auf der [Release-Seite](https://github.com/DiegoV71/Companion-Chat/releases) verfügbar.
->
-> [Entwurf der Versionshinweise](../../release-notes/1.2.0.md) (Russisch)
+[1.2.0 herunterladen](https://github.com/DiegoV71/Companion-Chat/releases/tag/v1.2.0) · [Versionshinweise auf Russisch](../../release-notes/1.2.0.md)
 
 Drücke in einer beliebigen Mac-App `⌥Space`, um ChatGPT zu öffnen und direkt loszuschreiben. Das Chatfenster bleibt über deiner aktuellen App sichtbar. Drückst du das Kürzel bei aktivem Chatfenster erneut, wird es ausgeblendet und der Fokus kehrt zur vorherigen App zurück.
 

@@ -2,11 +2,11 @@
 
 **English** · [Русский](locales/ru/releasing.md) · [Deutsch](locales/de/releasing.md) · [Français](locales/fr/releasing.md) · [简体中文](locales/zh-Hans/releasing.md)
 
-## Work on 1.2.0
+## Release from `main`
 
-Collect changes on `release/1.2.0`. Pushing that branch alone neither starts the build workflow nor publishes a release. Once the branch is on GitHub, use a pull request or a manual **Build Companion Chat** run with `publish_release` off for a CI build. Keep the [draft release notes and verification checklist](release-notes/1.2.0.md) up to date.
+Pushing a release branch such as `release/1.2.0` does not start the workflow. To check the intended commit, open a pull request or run **Build Companion Chat** manually on that branch with `publish_release` off. Check the version calculated by GitVersion and review the [release notes](release-notes/1.2.0.md) (Russian).
 
-A branch name does not set the version for a build from `main`. Before publishing, confirm that GitVersion reports `1.2.0` in a non-publishing CI run for the intended release commit. Pushing a version tag triggers publication and is a release action.
+After the checks pass, merge into `main`. Confirm that the successful build on `main` reports the expected version. Once approved, run **Build Companion Chat** on that same commit with `publish_release` enabled and `release_tag` empty. CI creates the tag (for example, `v1.2.0`) and publishes the release.
 
 ## Build and verify
 

@@ -2,11 +2,11 @@
 
 [English](../../releasing.md) · [Русский](../ru/releasing.md) · [Deutsch](../de/releasing.md) · **Français** · [简体中文](../zh-Hans/releasing.md)
 
-## Préparer la version 1.2.0
+## Publier depuis `main`
 
-Regroupez les changements sur `release/1.2.0`. Un push sur cette branche seul ne lance ni compilation ni publication. Lorsque la branche est sur GitHub, lancez une compilation de vérification via une pull request ou manuellement avec **Build Companion Chat** et `publish_release` désactivé. Mettez à jour le [brouillon des notes de version et la liste de vérification](../../release-notes/1.2.0.md) (en russe).
+Un push sur une branche de publication telle que `release/1.2.0` ne lance pas le workflow. Pour vérifier le commit choisi, ouvrez une pull request ou lancez **Build Companion Chat** manuellement sur cette branche en laissant `publish_release` désactivé. Vérifiez la version calculée par GitVersion et les [notes de version](../../release-notes/1.2.0.md) (en russe).
 
-Le nom de la branche ne fixe pas la version compilée depuis `main`. Avant la publication, vérifiez dans une exécution CI sans publication que GitVersion indique `1.2.0` pour le commit prévu. L’envoi d’un tag de version déclenche la publication.
+Après validation, fusionnez la branche dans `main`. Vérifiez que la compilation sur `main` réussit et indique la version attendue. Après approbation, lancez **Build Companion Chat** sur ce même commit avec `publish_release` activé et `release_tag` vide. La CI crée le tag (par exemple `v1.2.0`) et publie la version.
 
 ## Compiler et vérifier
 

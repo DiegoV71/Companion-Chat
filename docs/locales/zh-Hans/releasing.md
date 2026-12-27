@@ -2,11 +2,11 @@
 
 [English](../../releasing.md) · [Русский](../ru/releasing.md) · [Deutsch](../de/releasing.md) · [Français](../fr/releasing.md) · **简体中文**
 
-## 准备 1.2.0
+## 从 `main` 发布
 
-在 `release/1.2.0` 中汇总改动。仅推送该分支不会触发构建或发布。分支上传到 GitHub 后，可通过拉取请求进行验证构建，或手动运行 **Build Companion Chat** 并保持 `publish_release` 关闭。请同步更新[发行说明草稿及验证清单](../../release-notes/1.2.0.md)（俄文）。
+仅推送 `release/1.2.0` 等发布分支不会触发工作流。要验证目标提交，请创建拉取请求，或在该分支上手动运行 **Build Companion Chat** 并保持 `publish_release` 关闭。请检查 GitVersion 计算的版本号和[发行说明](../../release-notes/1.2.0.md)（俄文）。
 
-分支名称不会决定从 `main` 构建的版本。发布前，请在不启用发布的 CI 运行中确认目标提交的 GitVersion 结果为 `1.2.0`。推送版本标签会触发发布。
+检查通过后，将发布分支合并到 `main`。确认 `main` 构建成功且版本号符合预期。发布获批后，在同一提交上运行 **Build Companion Chat**，启用 `publish_release` 并将 `release_tag` 留空。CI 会创建标签（例如 `v1.2.0`）并发布版本。
 
 ## 构建与验证
 
