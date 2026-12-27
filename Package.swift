@@ -20,6 +20,7 @@ let package = Package(
                 .product(name: "Lottie", package: "lottie-spm")
             ],
             path: "src/CompanionChat",
+            resources: [.copy("PageScripts")],
             linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]
         ),
     ]

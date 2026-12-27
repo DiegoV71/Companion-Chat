@@ -8,6 +8,7 @@ final class ChatPageContainer: NSView {
         case loading
         case placeholder
         case presented
+        case imagePreviewTransition
     }
 
     let loadingOverlay = NSView()
@@ -95,7 +96,7 @@ final class ChatPageContainer: NSView {
 
     func addWebContent(_ view: WKWebView) {
         webContent = view
-        view.alphaValue = isShowingLoadingOverlay ? 0 : 1
+        view.alphaValue = hidesWebContent ? 0 : 1
         updateSurfaceColor()
         addSubview(view)
     }
@@ -107,10 +108,23 @@ final class ChatPageContainer: NSView {
 
     func setLoadingState(_ state: LoadingState) {
         self.state = state
-        webContent?.alphaValue = isShowingLoadingOverlay ? 0 : 1
+        if state != .imagePreviewTransition { loadingOverlay.alphaValue = 1 }
+        webContent?.alphaValue = hidesWebContent ? 0 : 1
         loadingOverlay.isHidden = !isShowingLoadingOverlay
-        loadingContent.isHidden = state != .loading
+        loadingContent.isHidden = state != .loading && state != .imagePreviewTransition
         updatePlayback()
+    }
+
+    private var hidesWebContent: Bool { state == .loading || state == .placeholder }
+
+    func beginImagePreviewTransition() {
+        if state != .imagePreviewTransition { loadingOverlay.alphaValue = 0 }
+        setLoadingState(.imagePreviewTransition)
+    }
+
+    func endImagePreviewTransition() {
+        guard state == .imagePreviewTransition else { return }
+        setLoadingState(.presented)
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -175,7 +189,7 @@ final class ChatPageContainer: NSView {
         loadingContent.setAccessibilityLabel(L10n.text("Загрузка ChatGPT…"))
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         fallbackIndicator?.isHidden = reduceMotion
-        let shouldAnimate = !reduceMotion && state == .loading && !isHiddenOrHasHiddenAncestor &&
+        let shouldAnimate = !reduceMotion && (state == .loading || state == .imagePreviewTransition) && !isHiddenOrHasHiddenAncestor &&
             window?.isVisible == true && window?.occlusionState.contains(.visible) == true
         guard shouldAnimate != isAnimating else { return }
         isAnimating = shouldAnimate

@@ -16,6 +16,7 @@ final class CompanionPanelContent: NSView {
     private var webView: NSView?
     private var webWidthConstraint: NSLayoutConstraint?
     private var loadingOverlayConstraints: [NSLayoutConstraint] = []
+    private var toastView: NSView?
     private let newChatButton: RailButton
     private let switchModeButton: RailButton
     private let newInstanceButton: RailButton
@@ -163,7 +164,11 @@ final class CompanionPanelContent: NSView {
         if let page = webView as? ChatPageContainer {
             // Keep the native loader above the entire web container in the window's composition.
             let overlay = page.loadingOverlay
-            addSubview(overlay, positioned: .above, relativeTo: content)
+            if let toastView {
+                addSubview(overlay, positioned: .below, relativeTo: toastView)
+            } else {
+                addSubview(overlay, positioned: .above, relativeTo: content)
+            }
             loadingOverlayConstraints = [
                 overlay.leadingAnchor.constraint(equalTo: page.leadingAnchor),
                 overlay.trailingAnchor.constraint(equalTo: page.trailingAnchor),
@@ -172,6 +177,26 @@ final class CompanionPanelContent: NSView {
             ]
             NSLayoutConstraint.activate(loadingOverlayConstraints)
         }
+    }
+
+    func setToast(_ toast: NSView?) {
+        guard toastView !== toast else { return }
+        toastView?.removeFromSuperview()
+        toastView = toast
+        guard let toast else { return }
+
+        toast.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(toast, positioned: .above, relativeTo: nil)
+        let preferredWidth = toast.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -24)
+        preferredWidth.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            toast.topAnchor.constraint(equalTo: content.topAnchor, constant: 12),
+            toast.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            toast.widthAnchor.constraint(lessThanOrEqualToConstant: 360),
+            toast.leadingAnchor.constraint(greaterThanOrEqualTo: content.leadingAnchor, constant: 12),
+            toast.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor, constant: -12),
+            preferredWidth
+        ])
     }
 
     func setControlsPlacement(_ placement: PanelControlsPlacement) {

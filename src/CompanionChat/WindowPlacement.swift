@@ -405,7 +405,7 @@ final class WindowPlacement {
         return CFUUIDCreateString(nil, value) as String
     }
 
-    private static func screen(containing frame: NSRect) -> NSScreen? {
+    static func screen(containing frame: NSRect) -> NSScreen? {
         NSScreen.screens.filter { $0.frame.intersects(frame) }.max {
             let first = frame.intersection($0.frame)
             let second = frame.intersection($1.frame)

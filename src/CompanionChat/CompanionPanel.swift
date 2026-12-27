@@ -4,6 +4,8 @@ import AppKit
 final class CompanionPanel: NSPanel {
     var runKeyEquivalent: ((NSEvent) -> Bool)?
     var cancelAction: (() -> Bool)?
+    var onDragModifiersChanged: ((NSEvent) -> Void)?
+    var isShowingImagePreview = false
 
     convenience init() {
         self.init(
@@ -25,6 +27,9 @@ final class CompanionPanel: NSPanel {
         }
         self.delegate = delegate
         animationBehavior = .none
+        // The drag rail moves the panel and owns the snap gesture.
+        // Disable AppKit's separate title-bar drag for this window.
+        isMovable = false
         isReleasedWhenClosed = false
         isFloatingPanel = true
         level = .floating
@@ -40,6 +45,11 @@ final class CompanionPanel: NSPanel {
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         runKeyEquivalent?(event) == true || super.performKeyEquivalent(with: event)
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .flagsChanged { onDragModifiersChanged?(event) }
+        super.sendEvent(event)
     }
 
     override func cancelOperation(_ sender: Any?) {

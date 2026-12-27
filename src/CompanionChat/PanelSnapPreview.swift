@@ -19,18 +19,27 @@ final class PanelSnapPreview {
         }
         let preview = panel ?? makePanel(for: owner)
         panel = preview
-        owner.effectiveAppearance.performAsCurrentDrawingAppearance {
-            preview.contentView?.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.13).cgColor
-            preview.contentView?.layer?.borderColor = NSColor.labelColor.withAlphaComponent(0.32).cgColor
+        if !preview.isVisible {
+            owner.effectiveAppearance.performAsCurrentDrawingAppearance {
+                preview.contentView?.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.13).cgColor
+                preview.contentView?.layer?.borderColor = NSColor.labelColor.withAlphaComponent(0.32).cgColor
+            }
         }
-        preview.setFrame(frame, display: true)
-        preview.order(.below, relativeTo: owner.windowNumber)
+        if preview.frame.size == frame.size {
+            preview.setFrameOrigin(frame.origin)
+        } else {
+            preview.setFrame(frame, display: false, animate: false)
+        }
+        if !preview.isVisible {
+            preview.order(.below, relativeTo: owner.windowNumber)
+        }
     }
 
     private func makePanel(for owner: NSWindow) -> NSPanel {
         let preview = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                               backing: .buffered, defer: true)
         preview.isOpaque = false
+        preview.animationBehavior = .none
         preview.backgroundColor = .clear
         preview.hasShadow = false
         preview.ignoresMouseEvents = true

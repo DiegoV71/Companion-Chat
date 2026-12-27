@@ -40,11 +40,13 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
     private var needsLanguageRefresh = false
     private var openFilePanel: NSOpenPanel?
     private var popupWindows: [ObjectIdentifier: NSPanel] = [:]
+    private var imagePreview: ChatImagePreview?
     private var urlObservation: NSKeyValueObservation?
     private var activatedLink: (url: URL, expires: ContinuousClock.Instant)?
     private var recovery = WebProcessRecovery()
     private var pendingRecovery: Task<Void, Never>?
     private var isClearingSession = false
+    private var microphonePermissionAlert: NSAlert?
     private var isDiscarded = false
     private var hasPresentedPage = false
     private var initialNavigation: WKNavigation?
@@ -60,6 +62,7 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
     )
 
     private static let chatHosts: Set<String> = ["chatgpt.com", "www.chatgpt.com"]
+    private static let rememberedMicrophoneHostsKey = "rememberedMicrophoneHosts"
     private static let signInHosts: Set<String> = [
         "auth.openai.com", "auth0.openai.com", "chat.openai.com", "setup.auth.openai.com",
         "accounts.google.com", "appleid.apple.com", "account.apple.com",
@@ -72,6 +75,14 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
         view = Self.makeWebView(dataStore: dataStore ?? .default())
         super.init()
         mountWebView()
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(refreshPageScripts),
+            name: PageScript.preferencesChanged, object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(refreshDictationAudio),
+            name: ChatDictationAudio.preferencesChanged, object: nil
+        )
     }
 
     private static func makeWebView(dataStore: WKWebsiteDataStore) -> WKWebView {
@@ -79,7 +90,14 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
         configuration.websiteDataStore = dataStore
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         configuration.userContentController.addUserScript(WKUserScript(
+            source: ChatDictationAudio.script, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page
+        ))
+        configuration.userContentController.addUserScript(WKUserScript(
             source: escapeScript, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient
+        ))
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: ChatImagePreview.script,
+            injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient
         ))
         configuration.userContentController.addUserScript(WKUserScript(
             source: linkActivationScript, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient
@@ -90,6 +108,9 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
         configuration.userContentController.addUserScript(WKUserScript(
             source: ChatScrollbarStyle.script + "\n" + ChatTranscriptScrollbar.script,
             injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient
+        ))
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: ChatTranscriptFollow.script, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient
         ))
         configuration.userContentController.addUserScript(WKUserScript(
             source: ChatSiteMode.script, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient
@@ -105,9 +126,47 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
         )) as? Bool == true
     }
 
+    @objc private func refreshPageScripts() {
+        guard !isClearingSession, let url = view.url, Self.isChatURL(url) else { return }
+        let scripts = PageScript.available.filter { $0.isEnabled(in: .standard) }
+        view.callAsyncJavaScript(
+            PageScript.deactivateSource, arguments: ["enabledIDs": scripts.map(\.id)],
+            in: nil, in: PageScript.contentWorld, completionHandler: nil
+        )
+        for script in scripts {
+            guard let source = try? script.activationSource() else { continue }
+            view.callAsyncJavaScript(
+                source, arguments: ["id": script.id, "label": script.title],
+                in: nil, in: PageScript.contentWorld, completionHandler: nil
+            )
+        }
+    }
+
+    @objc private func refreshDictationAudio() {
+        guard !isClearingSession, let url = view.url, Self.isChatURL(url) else { return }
+        view.callAsyncJavaScript(
+            "globalThis.companionSetDictationEchoCancellation?.(enabled);",
+            arguments: ["enabled": UserDefaults.standard.bool(forKey: ChatDictationAudio.preferenceKey)],
+            in: nil, in: .page, completionHandler: nil
+        )
+    }
+
+    var canStartDictation: Bool {
+        guard !isClearingSession, let url = view.url, Self.isChatURL(url) else { return false }
+        return !url.path.hasPrefix("/codex") && popupWindows.isEmpty && !isChoosingAttachment
+    }
+
+    func startDictation() {
+        view.callAsyncJavaScript(
+            "globalThis.companionStartDictation?.();",
+            arguments: [:], in: nil, in: .page, completionHandler: nil
+        )
+    }
+
     private func mountWebView() {
         view.navigationDelegate = self
         view.uiDelegate = self
+        view.focusRingType = .none
         view.allowsLinkPreview = false
         view.allowsBackForwardNavigationGestures = true
         urlObservation = view.observe(\.url, options: [.initial, .new]) { [weak self] _, _ in
@@ -321,6 +380,7 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
             pages.append(page)
         }
         guard !pages.contains(where: { $0.isClearingSession }) else { throw SessionError.clearInProgress }
+        UserDefaults.standard.removeObject(forKey: Self.rememberedMicrophoneHostsKey)
         let dataStore = view.configuration.websiteDataStore
         for page in pages {
             page.prepareForSessionClear()
@@ -346,8 +406,68 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
         await localeCookieUpdate?.value
     }
 
+    func requestImagePreviewClose() -> Bool {
+        guard let imagePreview else { return false }
+        setImagePreviewOpen(false)
+        imagePreview.requestClose()
+        return true
+    }
+
+    private func setImagePreviewOpen(_ open: Bool) {
+        guard open else {
+            guard let preview = imagePreview else { return }
+            preview.dismiss { [weak self, weak preview] in
+                guard let self, let preview, imagePreview === preview else { return }
+                stopObservingPreviewWindow(preview.sourceWindow)
+                imagePreview = nil
+            }
+            return
+        }
+        guard hasPresentedPage, let window = container.window as? CompanionPanel,
+              window.isVisible, let screen = window.screen else { return }
+        if let imagePreview {
+            imagePreview.open()
+            return
+        }
+        let preview = ChatImagePreview(window: window, screen: screen, view: view, container: container)
+        imagePreview = preview
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(previewSourceVisibilityChanged(_:)),
+            name: NSWindow.didChangeOcclusionStateNotification, object: window
+        )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(previewSourceWillClose(_:)), name: NSWindow.willCloseNotification, object: window
+        )
+        preview.open()
+    }
+
+    @objc private func previewSourceVisibilityChanged(_ notification: Notification) {
+        guard let source = notification.object as? NSWindow, !source.isVisible else { return }
+        closeImagePreview()
+    }
+
+    @objc private func previewSourceWillClose(_ notification: Notification) {
+        closeImagePreview()
+    }
+
+    private func closeImagePreview() {
+        guard let preview = imagePreview else { return }
+        imagePreview = nil
+        stopObservingPreviewWindow(preview.sourceWindow)
+        preview.cancel()
+    }
+
+    private func stopObservingPreviewWindow(_ source: NSWindow?) {
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: source)
+        NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: source)
+    }
+
     private func prepareForSessionClear() {
         isClearingSession = true
+        closeImagePreview()
+        if let sheet = microphonePermissionAlert?.window, let parent = sheet.sheetParent {
+            parent.endSheet(sheet, returnCode: .abort)
+        }
         invalidateNavigation()
         cancelFirstPaintWait()
         initialNavigation = nil
@@ -491,7 +611,7 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
     func insertSelection(_ text: String) async -> Bool {
         let currentView = view
         guard !isClearingSession, let url = currentView.url, Self.isChatURL(url), !currentView.isLoading,
-              !url.path.hasPrefix("/codex"), currentView.window?.isKeyWindow == true,
+              !url.path.hasPrefix("/codex"), currentView.window?.isVisible == true,
               popupWindows.isEmpty, openFilePanel == nil else { return false }
         let script = """
         \(Self.composerPrelude)
@@ -863,11 +983,39 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
         type: WKMediaCaptureType
     ) async -> WKPermissionDecision {
         guard !isClearingSession, webView === view else { return .deny }
-        return WebDownloads.mediaCapturePermission(origin: origin, frame: frame, pageURL: webView.url)
+        let decision = WebDownloads.mediaCapturePermission(origin: origin, frame: frame, pageURL: webView.url)
+        guard decision == .prompt, type == .microphone else { return decision }
+
+        let host = origin.host.lowercased()
+        let defaults = UserDefaults.standard
+        let key = Self.rememberedMicrophoneHostsKey
+        if defaults.stringArray(forKey: key)?.contains(host) == true { return .grant }
+        guard let window = webView.window, window.isVisible, microphonePermissionAlert == nil else { return .deny }
+
+        let stamp = navigationStamp
+        let alert = NSAlert()
+        alert.messageText = String(format: L10n.text("Разрешить сайту %@ использовать микрофон?"), host)
+        alert.informativeText = L10n.text("Разрешение сохранится для этого сайта.")
+        alert.addButton(withTitle: L10n.text("Разрешить"))
+        alert.addButton(withTitle: L10n.text("Не разрешать"))
+        microphonePermissionAlert = alert
+        defer { microphonePermissionAlert = nil }
+        let response = await alert.beginSheetModal(for: window)
+        guard response == .alertFirstButtonReturn, !isClearingSession, webView === view,
+              navigationStamp == stamp,
+              WebDownloads.mediaCapturePermission(origin: origin, frame: frame, pageURL: webView.url) == .prompt
+        else { return .deny }
+        var hosts = defaults.stringArray(forKey: key) ?? []
+        if !hosts.contains(host) {
+            hosts.append(host)
+            defaults.set(hosts, forKey: key)
+        }
+        return .grant
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         guard webView === view, !isClearingSession else { return }
+        closeImagePreview()
         navigationStamp = UUID()
         cancelNavigationCompletion(unless: navigation)
         guard !hasPresentedPage else { return }
@@ -888,6 +1036,7 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard webView === view else { return }
+        refreshDictationAudio()
         if let url = webView.url, Self.isChatURL(url) {
             lastChatURL = url
         }
@@ -895,6 +1044,7 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
         waitForFirstPaint(in: webView, navigation: navigation)
         onLoad?()
         refreshPageLanguage()
+        refreshPageScripts()
         if let completion = navigationCompletion, completion.navigation === navigation {
             let destinationPath = completion.destination.path.isEmpty ? "/" : completion.destination.path
             let matchesDestination = webView.url.map { url in
@@ -917,6 +1067,7 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
             webViewDidClose(webView)
             return
         }
+        closeImagePreview()
         invalidateNavigation()
         guard !isClearingSession, pendingRecovery == nil else { return }
         hasPresentedPage = false
@@ -1065,7 +1216,11 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
 
     private static let composerPrelude = """
         if (location.origin !== 'https://chatgpt.com' && location.origin !== 'https://www.chatgpt.com') return false;
-        const composer = document.getElementById('prompt-textarea');
+        const visibleEditors = [...document.querySelectorAll(
+            'main form .ProseMirror[role="textbox"][contenteditable="true"]'
+        )].filter(editor => editor.getClientRects().length);
+        const composer = document.getElementById('prompt-textarea') ??
+            (visibleEditors.length === 1 ? visibleEditors[0] : null);
         """
 
     private static let composerSelection = """
@@ -1084,7 +1239,8 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
     private static let escapeMessage = "companionUnhandledEscape"
     private static let linkActivationMessage = "companionLinkActivation"
     private static let pageMessageNames = [
-        escapeMessage, linkActivationMessage, ChatPageColors.messageName, ChatSiteMode.messageName
+        escapeMessage, linkActivationMessage, ChatPageColors.messageName, ChatSiteMode.messageName,
+        ChatImagePreview.messageName
     ]
     private static let linkActivationScript = """
     window.addEventListener('click', event => {
@@ -1137,7 +1293,10 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
                   ChatWebView.isChatSource(message.frameInfo) else { return }
             switch message.name {
             case ChatWebView.escapeMessage:
-                if owner.popupWindows.isEmpty { owner.onUnhandledEscape?() }
+                if owner.imagePreview == nil && owner.popupWindows.isEmpty { owner.onUnhandledEscape?() }
+            case ChatImagePreview.messageName:
+                if let open = message.body as? Bool { owner.setImagePreviewOpen(open) }
+                else if message.body as? String == "closing" { owner.setImagePreviewOpen(false) }
             case ChatWebView.linkActivationMessage:
                 if let address = message.body as? String, let destination = URL(string: address),
                    ChatWebView.isWebURL(destination), !ChatWebView.isAllowedURL(destination),

@@ -2,6 +2,14 @@
 
 github_releases_url="https://github.com/${GITHUB_REPOSITORY:-DiegoV71/Companion-Chat}/releases"
 
+embed_page_script_resources() {
+    local binary_directory="$1"
+    local bundle="$2"
+    local resource_bundle="CompanionChat_CompanionChat.bundle"
+
+    /usr/bin/ditto "$binary_directory/$resource_bundle" "$bundle/Contents/Resources/$resource_bundle"
+}
+
 # SwiftPM links Sparkle, but this project's app bundles are assembled outside Xcode.
 embed_sparkle() {
     local binary_directory="$1"

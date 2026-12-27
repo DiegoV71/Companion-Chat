@@ -216,6 +216,12 @@
 "Показать в Finder" = "Afficher dans le Finder";
 "Скопировать" = "Copier";
 "Выделите текст и попробуйте снова." = "Sélectionnez du texte et réessayez.";
+"Вставляю выделенный текст…" = "Insertion du texte sélectionné…";
+"Выделенный текст вставлен" = "Texte sélectionné inséré";
+"Вставлять выделенный текст при открытии чата" = "Insérer la sélection à l’ouverture";
+"Универсальный доступ: разрешён" = "Autorisation accordée";
+"Универсальный доступ: не разрешён" = "Autorisation non accordée";
+"Дать разрешение…" = "Autoriser l’accès…";
 "Покинуть текущую страницу?" = "Quitter cette page ?";
 "В текущем чате есть черновик, вложение или незавершённый ответ. При переходе они могут пропасть." = "Ce chat contient un brouillon, une pièce jointe ou une réponse en cours. Ces éléments peuvent être perdus si vous quittez la page.";
 "Остаться" = "Rester";
@@ -262,3 +268,44 @@
 "Вставить в новый чат" = "Insérer dans un nouveau chat";
 "Отправить в новый чат" = "Envoyer dans un nouveau chat";
 "В основной панели prompt использует текущий чат, new-chat создаёт новый. Передайте text в URL-кодировке. Флаг send=true отправляет промпт, если поле пустое, нет вложений и не идёт ответ." = "Dans la fenêtre principale, prompt utilise le chat actuel et new-chat en ouvre un nouveau. Encodez text pour une URL. send=true envoie seulement si le champ est vide, sans pièce jointe ni réponse en cours.";
+
+"Скрипты страниц" = "Scripts de page";
+"Компактное поле ввода" = "Zone de saisie compacte";
+"Поле ввода у края окна" = "Zone de saisie jusqu’aux bords";
+"Убирает внешние отступы и нижнее скругление поля ввода." = "Supprime les marges latérales et inférieure ainsi que les arrondis du bas.";
+"Компактный чат" = "Chat compact";
+"Поле ввода растёт от одной до трёх строк." = "La zone de saisie passe d’une à trois lignes.";
+"Уменьшает отступ и скрывает опрос о полезности разговора." = "Réduit l’espacement et masque le sondage sur l’utilité de la conversation.";
+"Скрипт" = "Script";
+"Включён" = "Activé";
+"К началу ответа" = "Aller au début de la réponse";
+"Добавляет кнопку рядом с меню действий ответа." = "Ajoute un bouton à côté du menu d’actions de la réponse.";
+"Скрывать боковую панель" = "Masquer la barre latérale";
+"Скрывает боковую панель ChatGPT и кнопку её открытия." = "Masque la barre latérale de ChatGPT et son bouton d’ouverture.";
+
+"Микрофон" = "Microphone";
+"Эхоподавление при диктовке" = "Annulation de l’écho pour la dictée";
+"Эхоподавление может задержать начало записи при голосовом вводе." = "L’annulation de l’écho peut retarder le début de l’enregistrement vocal.";
+"Разрешить сайту %@ использовать микрофон?" = "Autoriser %@ à utiliser le microphone ?";
+"Разрешение сохранится для этого сайта." = "L’autorisation sera mémorisée pour ce site.";
+"Разрешить" = "Autoriser";
+"Не разрешать" = "Ne pas autoriser";
+"Открыть папку скриптов" = "Ouvrir le dossier des scripts";
+"Обновить список" = "Actualiser la liste";
+"Встроенные скрипты" = "Scripts intégrés";
+"Пользовательские скрипты" = "Scripts personnalisés";
+"Действия со скриптами" = "Actions sur les scripts";
+"Пока нет пользовательских скриптов" = "Aucun script personnalisé";
+"Руководство по скриптам" = "Guide des scripts de page";
+"Добавить скрипт…" = "Ajouter un script…";
+"Добавить" = "Ajouter";
+"Документация на GitHub" = "Documentation sur GitHub";
+"Добавляйте только доверенные файлы .js. Новые скрипты выключены по умолчанию." = "Ajoutez uniquement des fichiers .js de confiance. Les nouveaux scripts sont désactivés par défaut.";
+"Здесь пока нет скриптов." = "Aucun script pour le moment.";
+"Не удалось добавить скрипт" = "Impossible d’ajouter le script";
+"Изменения скрипта без функции очистки исчезнут после перезагрузки страницы." = "Les modifications apportées par un script sans fonction de nettoyage disparaissent au rechargement de la page.";
+"Не удалось открыть папку скриптов" = "Impossible d’ouvrir le dossier des scripts";
+
+"Не удалось открыть выбранное изображение." = "Impossible d’ouvrir l’image sélectionnée.";
+
+"Не удалось открыть инструменты ChatGPT." = "Impossible d’ouvrir les outils de ChatGPT.";
