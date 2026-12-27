@@ -183,12 +183,6 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
         }
         view.translatesAutoresizingMaskIntoConstraints = false
         container.addWebContent(view)
-        NSLayoutConstraint.activate([
-            view.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            view.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            view.topAnchor.constraint(equalTo: container.topAnchor),
-            view.bottomAnchor.constraint(equalTo: container.bottomAnchor)
-        ])
     }
 
     func load(_ url: URL, onCompletion: ((Bool) -> Void)? = nil) {

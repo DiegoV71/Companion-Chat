@@ -93,6 +93,7 @@ final class ExtraChatPanel: NSObject, NSWindowDelegate {
     var isBusy: Bool { window.attachedSheet != nil || page.isChoosingAttachment }
     var canChangeMode: Bool { !isTerminated && !isBusy && !isCheckingNavigation }
     var frame: NSRect { window.frame }
+    var normalFrame: NSRect { frameBeforeExpansion ?? window.chatFrame }
     var neighboringFrames: (() -> [NSRect])?
     var screenSnapFrame: ((NSRect, NSRect?) -> NSRect?)?
     var animationSettings: () -> PanelAnimationSettings = { PanelAnimationSettings() }

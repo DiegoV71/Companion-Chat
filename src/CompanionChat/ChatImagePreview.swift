@@ -31,7 +31,7 @@ final class ChatImagePreview {
 
     func open() {
         isDismissing = false
-        window?.isShowingImagePreview = true
+        window?.frameBeforeImagePreview = originalFrame
         runTransition(to: openFrame, opening: true)
     }
 
@@ -50,70 +50,82 @@ final class ChatImagePreview {
         transition?.cancel()
         transition = nil
         window?.setFrame(originalFrame, display: false)
-        window?.isShowingImagePreview = false
+        window?.frameBeforeImagePreview = nil
         container.endImagePreviewTransition()
-        uncoverWebViewer()
+        view.callAsyncJavaScript("globalThis.companionCancelImagePreview?.();",
+                                 arguments: [:], in: nil, in: .defaultClient, completionHandler: nil)
     }
 
     private func runTransition(to target: NSRect, opening: Bool, completion: (() -> Void)? = nil) {
         transition?.cancel()
         transition = Task { [weak self] in
-            guard let self, let window else { return }
+            guard !Task.isCancelled, let self, let window else { return }
             let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            container.beginImagePreviewTransition()
-            let overlay = container.loadingOverlay
-            if opening {
-                let opacity = overlay.alphaValue
-                await animate(for: reduceMotion ? 0 : 0.09) {
-                    overlay.alphaValue = opacity + (1 - opacity) * $0
-                }
-                guard !Task.isCancelled else { return }
-            } else {
-                overlay.alphaValue = max(overlay.alphaValue, 0.25)
-            }
-
-            let opacity = overlay.alphaValue
             let start = window.frame
-            await animate(for: reduceMotion ? 0 : 0.24) { progress in
-                if !opening {
-                    overlay.alphaValue = opacity + (1 - opacity) * min(1, progress * 4)
-                }
+            let webSize = NSSize(width: max(1, container.bounds.width + target.width - start.width),
+                                 height: max(1, container.bounds.height + target.height - start.height))
+            container.beginImagePreviewTransition(to: webSize)
+            let zoom = view.pageZoom
+            async let settled = try? view.callAsyncJavaScript(
+                "return await globalThis.companionSettleImagePreview?.(width, height, opening);",
+                arguments: ["width": webSize.width / zoom, "height": webSize.height / zoom, "opening": opening],
+                in: nil, contentWorld: .defaultClient
+            )
+            let overlay = container.loadingOverlay
+            let opacity = max(overlay.alphaValue, 0.65)
+            let duration = opening ? 0.16 : 0.14
+            await animate(for: reduceMotion || start == target ? 0 : duration) { progress in
+                overlay.alphaValue = opacity + (1 - opacity) * min(1, progress * 5)
                 func mix(_ from: CGFloat, _ to: CGFloat) -> CGFloat { from + (to - from) * progress }
                 window.setFrame(NSRect(
                     x: mix(start.minX, target.minX), y: mix(start.minY, target.minY),
                     width: mix(start.width, target.width), height: mix(start.height, target.height)
-                ), display: true)
+                ), display: false)
             }
             guard !Task.isCancelled else { return }
 
-            window.contentView?.layoutSubtreeIfNeeded()
-            let zoom = view.pageZoom
-            async let settled = try? view.callAsyncJavaScript(
-                "return await globalThis.companionSettleImagePreview?.(width, height, opening);",
-                arguments: ["width": view.bounds.width / zoom, "height": view.bounds.height / zoom, "opening": opening],
-                in: nil, contentWorld: .defaultClient
-            )
-
-            if opening { _ = await settled }
-            guard !Task.isCancelled else { return }
-            await animate(for: reduceMotion ? 0 : 0.12) { overlay.alphaValue = 1 - $0 }
-            guard !Task.isCancelled else { return }
-            container.endImagePreviewTransition()
             let didSettle = await settled
             guard !Task.isCancelled else { return }
-            if !opening, (didSettle as? Bool) == false {
-                open()
-                return
+            if !opening {
+                if (didSettle as? Bool) == false {
+                    open()
+                    return
+                }
+                await waitForChatPaint()
             }
-            if !opening { window.isShowingImagePreview = false }
+            guard !Task.isCancelled else { return }
+            await animate(for: reduceMotion ? 0 : 0.05) { overlay.alphaValue = 1 - $0 }
+            guard !Task.isCancelled else { return }
+            container.endImagePreviewTransition()
+            if !opening { window.frameBeforeImagePreview = nil }
             transition = nil
             completion?()
         }
     }
 
-    private func uncoverWebViewer() {
-        view.callAsyncJavaScript("globalThis.companionUncoverImagePreview?.();",
-                                 arguments: [:], in: nil, in: .defaultClient, completionHandler: nil)
+    // The DOM can already have its original layout while WebKit is still
+    // presenting an empty frame. Sample only a small, in-memory thumbnail.
+    private func waitForChatPaint() async {
+        let configuration = WKSnapshotConfiguration()
+        configuration.afterScreenUpdates = true
+        configuration.snapshotWidth = 48
+        let deadline = ContinuousClock.now.advanced(by: .milliseconds(450))
+        while !Task.isCancelled {
+            if let image = try? await view.takeSnapshot(configuration: configuration),
+               let data = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: data),
+               let first = bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2)?.usingColorSpace(.sRGB) {
+                // Exclude the header, composer and scrollbar from the content check.
+                let inset = bitmap.pixelsHigh / 5
+                for y in stride(from: inset, to: bitmap.pixelsHigh - inset, by: 2) {
+                    for x in stride(from: 2, to: bitmap.pixelsWide - 2, by: 2) {
+                        if let pixel = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                           abs(pixel.brightnessComponent - first.brightnessComponent) > 0.08 { return }
+                    }
+                }
+            }
+            guard ContinuousClock.now < deadline else { return }
+            do { try await Task.sleep(for: .milliseconds(32)) } catch { return }
+        }
     }
 
     private func animate(for duration: TimeInterval, update: (CGFloat) -> Void) async {
@@ -146,6 +158,7 @@ final class ChatImagePreview {
         let generation = 0;
         let thumbnailRequest = 0;
         let coverDeadline;
+        let cancelSettle;
 
         const rendered = node => node.getClientRects().length &&
             getComputedStyle(node).visibility === 'visible' &&
@@ -176,11 +189,15 @@ final class ChatImagePreview {
             const next = viewer && rendered(viewer) ? viewer : findViewer();
             if (next === viewer) return;
             const wasOpen = !!viewer;
-            globalThis.companionUncoverImagePreview();
+            const reopening = viewer?.hasAttribute('data-companion-preview-closing');
+            uncoverViewer();
             viewer = next;
             generation++;
             if (next) {
-                rememberScroll();
+                // Replacing a dialog during gallery navigation keeps the current preview.
+                if (wasOpen && !reopening) return;
+                cancelSettle?.();
+                if (!scrollPosition) rememberScroll();
                 next.setAttribute('data-companion-preview-covered', '');
                 if (!document.getElementById('companion-preview-cover-style')) {
                     const style = document.createElement('style');
@@ -192,7 +209,7 @@ final class ChatImagePreview {
                 clearTimeout(coverDeadline);
                 coverDeadline = setTimeout(() => next.removeAttribute('data-companion-preview-covered'), 1800);
             }
-            if (wasOpen !== !!next) messages.postMessage(!!next);
+            messages.postMessage(!!next);
         }
 
         function coverClosingViewer() {
@@ -245,47 +262,64 @@ final class ChatImagePreview {
             requestAnimationFrame(openWhenSelected);
         }, true);
 
-        globalThis.companionUncoverImagePreview = () => {
+        function uncoverViewer() {
             clearTimeout(coverDeadline);
             viewer?.removeAttribute('data-companion-preview-covered');
             viewer?.removeAttribute('data-companion-preview-closing');
+        }
+
+        globalThis.companionCancelImagePreview = () => {
+            cancelSettle?.();
+            scrollPosition = undefined;
+            uncoverViewer();
         };
 
         globalThis.companionSettleImagePreview = (width, height, opening) => new Promise(resolve => {
-            const started = performance.now();
-            const isRestoringViewer = opening && viewer?.hasAttribute('data-companion-preview-closing');
+            cancelSettle?.();
+            let frame;
             let lastPosition;
-            let stableSince = started;
-            function revealViewer() {
-                viewer?.removeAttribute('data-companion-preview-covered');
-                if (isRestoringViewer) viewer?.removeAttribute('data-companion-preview-closing');
+            let restored;
+            const deadline = setTimeout(() => finish(true), 500);
+
+            function finish(active) {
+                clearTimeout(deadline);
+                cancelAnimationFrame(frame);
+                cancelSettle = undefined;
+                if (!active) return resolve(false);
+                if (opening) uncoverViewer();
+                else if (!viewer) {
+                    restoreScroll();
+                    scrollPosition = undefined;
+                }
+                resolve(opening || !viewer);
             }
+
+            function restoreScroll() {
+                if (!scrollPosition) return;
+                const { scroller, top } = scrollPosition;
+                const current = scroller.isConnected ? scroller : document.querySelector('.thread-scroll-container');
+                if (current && current.scrollTop !== top) current.scrollTop = top;
+            }
+
             function settle() {
-                const now = performance.now();
                 const sizeMatches = Math.abs(innerWidth - width) <= 2 && Math.abs(innerHeight - height) <= 2;
-                const image = viewer && imageIn(viewer);
-                if (opening && sizeMatches && image) {
-                    const rect = image.getBoundingClientRect();
-                    const position = [rect.x, rect.y, rect.width, rect.height].map(Math.round).join(',');
-                    if (position !== lastPosition) stableSince = now;
-                    lastPosition = position;
-                    if (now - stableSince >= 65) {
-                        revealViewer();
-                        return resolve(true);
+                if (opening && sizeMatches && viewer) {
+                    const image = imageIn(viewer);
+                    if (image && image.complete && image.naturalWidth) {
+                        const rect = image.getBoundingClientRect();
+                        const position = [rect.x, rect.y, rect.width, rect.height].map(Math.round).join(',');
+                        if (position === lastPosition) return finish(true);
+                        lastPosition = position;
                     }
                 } else if (!opening && sizeMatches && !viewer) {
-                    const position = scrollPosition;
-                    scrollPosition = undefined;
-                    if (position?.scroller.isConnected) position.scroller.scrollTop = position.top;
-                    requestAnimationFrame(() => resolve(true));
-                    return;
+                    // Give the restored transcript a frame to lay out before the native paint check.
+                    restoreScroll();
+                    if (restored) return finish(true);
+                    restored = true;
                 }
-                if (now - started >= 500) {
-                    if (opening) revealViewer();
-                    return resolve(!opening && !viewer);
-                }
-                setTimeout(settle, 25);
+                frame = requestAnimationFrame(settle);
             }
+            cancelSettle = () => finish(false);
             settle();
         });
 

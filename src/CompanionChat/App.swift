@@ -1030,7 +1030,7 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     private func showExtraPanel(_ instance: ExtraChatPanel, focus: Bool) {
         let reposition = !placement.settings.rememberPosition && !instance.isVisible
-        instance.show(nextTo: frameBeforeExpansion ?? panel.frame, focus: focus, reposition: reposition)
+        instance.show(nextTo: frameBeforeExpansion ?? panel.chatFrame, focus: focus, reposition: reposition)
     }
 
     private func canOpenNewInstance(from source: ExtraChatPanel?) -> Bool {
@@ -1052,7 +1052,7 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
         guard canOpenNewInstance(from: source) else { return }
         if temporary, mode == .codex, !changeMode(to: .chat) { return }
         if source == nil, !panel.isVisible || !NSApp.isActive { showPanel(focusChat: false) }
-        let parentFrame = source?.frame ?? panel.frame
+        let parentFrame = source?.normalFrame ?? frameBeforeExpansion ?? panel.chatFrame
         let number = (extraPanels.map(\.number).max() ?? 0) + 1
         let extra = ExtraChatPanel(
             number: number,

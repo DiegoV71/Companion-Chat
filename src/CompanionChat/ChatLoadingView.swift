@@ -15,6 +15,7 @@ final class ChatPageContainer: NSView {
     private let loadingContent = NSStackView()
     private let animationView: LottieAnimationView?
     private weak var webContent: WKWebView?
+    private var webSizeConstraints: [NSLayoutConstraint] = []
     private var fallbackIndicator: NSProgressIndicator?
     private var state: LoadingState = .loading
     private var surfaceColor: NSColor?
@@ -99,6 +100,28 @@ final class ChatPageContainer: NSView {
         view.alphaValue = hidesWebContent ? 0 : 1
         updateSurfaceColor()
         addSubview(view)
+        NSLayoutConstraint.activate([
+            view.leadingAnchor.constraint(equalTo: leadingAnchor),
+            view.topAnchor.constraint(equalTo: topAnchor)
+        ])
+        setWebSize(nil)
+    }
+
+    private func setWebSize(_ size: NSSize?) {
+        guard let view = webContent else { return }
+        NSLayoutConstraint.deactivate(webSizeConstraints)
+        if let size {
+            webSizeConstraints = [
+                view.widthAnchor.constraint(equalToConstant: size.width),
+                view.heightAnchor.constraint(equalToConstant: size.height)
+            ]
+        } else {
+            webSizeConstraints = [
+                view.widthAnchor.constraint(equalTo: widthAnchor),
+                view.heightAnchor.constraint(equalTo: heightAnchor)
+            ]
+        }
+        NSLayoutConstraint.activate(webSizeConstraints)
     }
 
     func setSurfaceColor(_ color: NSColor) {
@@ -107,6 +130,7 @@ final class ChatPageContainer: NSView {
     }
 
     func setLoadingState(_ state: LoadingState) {
+        if self.state == .imagePreviewTransition && state != .imagePreviewTransition { setWebSize(nil) }
         self.state = state
         if state != .imagePreviewTransition { loadingOverlay.alphaValue = 1 }
         webContent?.alphaValue = hidesWebContent ? 0 : 1
@@ -117,9 +141,12 @@ final class ChatPageContainer: NSView {
 
     private var hidesWebContent: Bool { state == .loading || state == .placeholder }
 
-    func beginImagePreviewTransition() {
+    func beginImagePreviewTransition(to size: NSSize) {
         if state != .imagePreviewTransition { loadingOverlay.alphaValue = 0 }
         setLoadingState(.imagePreviewTransition)
+        // Lay out ChatGPT once at its destination while the native window moves.
+        setWebSize(size)
+        layoutSubtreeIfNeeded()
     }
 
     func endImagePreviewTransition() {

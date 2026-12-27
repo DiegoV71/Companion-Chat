@@ -5,7 +5,9 @@ final class CompanionPanel: NSPanel {
     var runKeyEquivalent: ((NSEvent) -> Bool)?
     var cancelAction: (() -> Bool)?
     var onDragModifiersChanged: ((NSEvent) -> Void)?
-    var isShowingImagePreview = false
+    var frameBeforeImagePreview: NSRect?
+    var isShowingImagePreview: Bool { frameBeforeImagePreview != nil }
+    var chatFrame: NSRect { frameBeforeImagePreview ?? frame }
 
     convenience init() {
         self.init(
