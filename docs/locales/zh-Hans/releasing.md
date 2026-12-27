@@ -2,6 +2,12 @@
 
 [English](../../releasing.md) · [Русский](../ru/releasing.md) · [Deutsch](../de/releasing.md) · [Français](../fr/releasing.md) · **简体中文**
 
+## 准备 1.2.0
+
+在 `release/1.2.0` 中汇总改动。仅推送该分支不会触发构建或发布。分支上传到 GitHub 后，可通过拉取请求进行验证构建，或手动运行 **Build Companion Chat** 并保持 `publish_release` 关闭。请同步更新[发行说明草稿及验证清单](../../release-notes/1.2.0.md)（俄文）。
+
+分支名称不会决定从 `main` 构建的版本。发布前，请在不启用发布的 CI 运行中确认目标提交的 GitVersion 结果为 `1.2.0`。推送版本标签会触发发布。
+
 ## 构建与验证
 
 请在 macOS 上的仓库根目录运行以下命令。
@@ -17,20 +23,23 @@ OPENSPEC_TELEMETRY=0 pnpm dlx @fission-ai/openspec@2.4.1 validate companion-chat
 - `.zip` 包含通用版应用。`.zip.sha` 中记录了 ZIP 的 SHA-256 校验和。
 - `.pkg` 将应用安装到 `/Applications`。`.dmg` 包含应用和「应用程序」文件夹的快捷方式，可拖放安装。
 
-在构建产物目录中验证校验和。以下以 1.0.0 版本为例。
+使用与 `Info.plist` 中版本对应的清单验证 ZIP 校验和。
 
 ```bash
-cd .build/release
-shasum -a 256 -c Companion-Chat-1.0.0-macos-universal.zip.sha
+app_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' packaging/Info.plist)"
+(
+  cd .build/release
+  shasum -a 256 -c "Companion-Chat-${app_version}-macos-universal.zip.sha"
+)
 ```
 
-运行构建好的应用，检查两组全局快捷键，验证「常规」中的外观和语言切换，并测试快捷键录制和冲突处理。请用测试账号验证登录，公开材料中的截图也应使用测试数据。
+调试构建请运行 `./scripts/build-app.sh debug`。两种本地构建配置都生成 `.build/Companion Chat.app`。如需使用相同签名身份反复构建并测试 macOS 权限，请设置 `COMPANION_CHAT_DEV_SIGNING_IDENTITY` 或本地 Git 配置 `companionChat.devSigningIdentity`。未配置签名身份时，本地应用使用临时签名（ad hoc）。请使用测试账号登录，公开截图中只使用测试数据。
 
 ## 在 GitHub 上发布版本
 
-在 CI 中，GitVersion 根据 Git 历史和标签计算版本。GitHub Actions 使用工作流运行编号作为构建编号。推送匹配的 `vX.Y.Z` 标签，或在 `main` 上运行 **Build Companion Chat**，启用 `publish_release` 并将 `release_tag` 留空。工作流上传四个构建产物和已签名的 `appcast.xml` 后会发布稳定版本。应用从最新稳定版本读取此文件。CI 会在 GitHub 自动生成的发行说明中补充自上一个稳定版本标签以来的提交列表。
+GitVersion 根据 Git 历史和标签计算版本。GitHub Actions 使用工作流运行编号作为构建编号。发布获批后，请在 `main` 上运行 **Build Companion Chat**，启用 `publish_release` 并将 `release_tag` 留空。推送匹配的 `vX.Y.Z` 标签也可能触发发布。CI 上传四个构建产物和已签名的 `appcast.xml`，然后发布稳定版本。应用从最新稳定版本读取该文件。CI 会在 GitHub 生成的发行说明中补充自上一个稳定版本标签以来的提交列表。
 
-向 `main` 推送、发起拉取请求或在未启用 `publish_release` 的情况下手动运行时，四个文件会保存为 GitHub Actions 构建产物。手动构建可选择 `macos-26-intel`（默认）或 `macos-26`。若要构建已有标签所指向的提交，请在 `release_tag` 中输入该标签。
+将拉取请求合并到 `main` 会触发常规构建，不会发布版本。向 `main` 推送、发起拉取请求或在未启用 `publish_release` 的情况下手动运行时，四个文件会保存为 GitHub Actions 构建产物。手动构建可选择 `macos-26-intel`（默认）或 `macos-26`。若要构建已有标签所指向的提交，请在 `release_tag` 中输入该标签。
 
 ## 签名和验证更新
 

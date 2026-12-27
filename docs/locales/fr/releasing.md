@@ -2,6 +2,12 @@
 
 [English](../../releasing.md) · [Русский](../ru/releasing.md) · [Deutsch](../de/releasing.md) · **Français** · [简体中文](../zh-Hans/releasing.md)
 
+## Préparer la version 1.2.0
+
+Regroupez les changements sur `release/1.2.0`. Un push sur cette branche seul ne lance ni compilation ni publication. Lorsque la branche est sur GitHub, lancez une compilation de vérification via une pull request ou manuellement avec **Build Companion Chat** et `publish_release` désactivé. Mettez à jour le [brouillon des notes de version et la liste de vérification](../../release-notes/1.2.0.md) (en russe).
+
+Le nom de la branche ne fixe pas la version compilée depuis `main`. Avant la publication, vérifiez dans une exécution CI sans publication que GitVersion indique `1.2.0` pour le commit prévu. L’envoi d’un tag de version déclenche la publication.
+
 ## Compiler et vérifier
 
 Sur macOS, exécutez les commandes depuis la racine du dépôt.
@@ -17,20 +23,23 @@ Le script `scripts/package-release.sh` vérifie les architectures `arm64` et `x8
 - Le `.zip` contient l’application universelle. Le fichier `.zip.sha` fournit sa somme de contrôle SHA-256.
 - Le `.pkg` installe l’application dans `/Applications`. Le `.dmg` contient l’application et un raccourci vers le dossier Applications pour l’installation par glisser-déposer.
 
-Vérifiez la somme de contrôle depuis le dossier des fichiers générés. Voici la commande pour la version 1.0.0.
+Vérifiez le ZIP avec le manifeste correspondant à la version d’`Info.plist`.
 
 ```bash
-cd .build/release
-shasum -a 256 -c Companion-Chat-1.0.0-macos-universal.zip.sha
+app_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' packaging/Info.plist)"
+(
+  cd .build/release
+  shasum -a 256 -c "Companion-Chat-${app_version}-macos-universal.zip.sha"
+)
 ```
 
-Dans l’app compilée, testez les deux raccourcis globaux, le changement de thème et de langue dans **Général**, ainsi que l’enregistrement d’un raccourci et la gestion des conflits. Vérifiez la connexion avec un compte de test. Utilisez des captures contenant des données de test dans les contenus publics.
+Pour une compilation de débogage, lancez `./scripts/build-app.sh debug`. Les deux configurations locales produisent `.build/Companion Chat.app`. Pour tester les autorisations macOS avec la même identité de signature entre les compilations, définissez `COMPANION_CHAT_DEV_SIGNING_IDENTITY` ou le réglage Git local `companionChat.devSigningIdentity`. Sans identité configurée, l’app locale reçoit une signature ad hoc. Utilisez un compte de test pour la connexion et des données de test pour les captures publiques.
 
 ## Publier une version sur GitHub
 
-En CI, GitVersion calcule la version à partir de l’historique Git et des tags. GitHub Actions utilise le numéro d’exécution du workflow comme numéro de build. Envoyez le tag correspondant `vX.Y.Z` ou lancez **Build Companion Chat** sur `main` avec `publish_release` activé et `release_tag` vide. Le workflow publie une version stable après le chargement des quatre fichiers de compilation et du fichier signé `appcast.xml`. L’app récupère ce fichier depuis la dernière version stable. La CI complète les notes de version générées par GitHub avec la liste des commits depuis le précédent tag stable.
+GitVersion calcule la version à partir de l’historique Git et des tags. GitHub Actions utilise le numéro d’exécution du workflow comme numéro de build. Une fois la publication approuvée, lancez **Build Companion Chat** sur `main` avec `publish_release` activé et `release_tag` vide. L’envoi d’un tag `vX.Y.Z` correspondant peut aussi déclencher la publication. La CI envoie les quatre fichiers de compilation et le fichier signé `appcast.xml`, puis publie la version stable. L’app récupère ce fichier depuis la dernière version stable. La CI complète les notes générées par GitHub avec les commits depuis le précédent tag stable.
 
-Pour les envois sur `main`, les pull requests et les exécutions manuelles sans `publish_release`, les quatre fichiers sont enregistrés dans un artefact GitHub Actions. Lors d’une compilation manuelle, vous pouvez choisir `macos-26-intel` (par défaut) ou `macos-26`. Pour compiler le commit d’un tag existant, indiquez ce tag dans `release_tag`.
+La fusion d’une pull request dans `main` lance la compilation habituelle sans publier de version. Pour les envois sur `main`, les pull requests et les exécutions manuelles sans `publish_release`, les quatre fichiers sont enregistrés dans un artefact GitHub Actions. Lors d’une compilation manuelle, vous pouvez choisir `macos-26-intel` (par défaut) ou `macos-26`. Pour compiler le commit d’un tag existant, indiquez ce tag dans `release_tag`.
 
 ## Signer et vérifier les mises à jour
 
