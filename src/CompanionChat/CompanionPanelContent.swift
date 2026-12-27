@@ -4,6 +4,7 @@ import AppKit
 final class CompanionPanelContent: NSView {
     static let railWidth: CGFloat = 36
     private static let toolbarHeight: CGFloat = 36
+    private static let temporaryOpacity: CGFloat = 0.8
 
     private let rail = DragRail()
     private let actionDivider = NSView()
@@ -13,6 +14,7 @@ final class CompanionPanelContent: NSView {
     private let quickActions = NSStackView()
     private let trailingControls = NSStackView()
     private let content = NSStackView()
+    private var temporaryBackdrop: NSVisualEffectView?
     private var webView: NSView?
     private var webWidthConstraint: NSLayoutConstraint?
     private var loadingOverlayConstraints: [NSLayoutConstraint] = []
@@ -34,7 +36,7 @@ final class CompanionPanelContent: NSView {
         expandTarget: AnyObject?, expandAction: Selector?,
         newChatTarget: AnyObject? = nil, newChatAction: Selector? = nil,
         panelActionTarget: AnyObject, switchModeAction: Selector,
-        newInstanceAction: Selector,
+        newInstanceAction: Selector, temporaryInstanceAction: Selector,
         instanceNumber: Int? = nil,
         instanceName: String? = nil,
         onInstanceNameChange: ((String?) -> Void)? = nil,
@@ -54,6 +56,7 @@ final class CompanionPanelContent: NSView {
         newChatButton = Self.makeButton(target: newChatTarget, action: newChatAction)
         switchModeButton = Self.makeButton(target: panelActionTarget, action: switchModeAction)
         newInstanceButton = Self.makeButton(target: panelActionTarget, action: newInstanceAction)
+        newInstanceButton.secondaryAction = temporaryInstanceAction
         moreButton = Self.makeButton(target: nil, action: nil)
         self.moreMenu = moreMenu
         super.init(frame: .zero)
@@ -139,12 +142,35 @@ final class CompanionPanelContent: NSView {
             label: L10n.text("Новый чат")
         )
         configure(newInstanceButton, symbol: "plus.rectangle.on.rectangle", label: L10n.text("New Instance"))
+        let hint = L10n.text("Правый клик открывает временный чат")
+        newInstanceButton.toolTip = L10n.text("New Instance") + "\n" + hint
+        newInstanceButton.setAccessibilityHelp(hint)
         configure(moreButton, symbol: "ellipsis", label: L10n.text("Ещё"))
         setExpanded(false)
         updateColors()
     }
 
     required init?(coder: NSCoder) { nil }
+
+    func setTemporaryChat(_ enabled: Bool) {
+        guard enabled != (temporaryBackdrop != nil) else { return }
+        // Keep the blur independent of the window's show/hide animation.
+        if enabled {
+            let backdrop = NSVisualEffectView(frame: bounds)
+            backdrop.autoresizingMask = [.width, .height]
+            backdrop.blendingMode = .behindWindow
+            backdrop.material = .underWindowBackground
+            backdrop.state = .active
+            backdrop.setAccessibilityElement(false)
+            addSubview(backdrop, positioned: .below, relativeTo: nil)
+            temporaryBackdrop = backdrop
+        } else {
+            temporaryBackdrop?.removeFromSuperview()
+            temporaryBackdrop = nil
+        }
+        content.alphaValue = enabled ? Self.temporaryOpacity : 1
+        updateColors()
+    }
 
     func setWebView(_ webView: NSView) {
         guard self.webView !== webView else { return }
@@ -264,7 +290,9 @@ final class CompanionPanelContent: NSView {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             let surface = pageBackgroundColor ?? ChatPageContainer.defaultSurface(in: effectiveAppearance)
             let railForeground = pageForegroundColor ?? .labelColor
-            layer?.backgroundColor = surface.cgColor
+            let glass = temporaryBackdrop != nil
+            layer?.backgroundColor = glass ? nil : surface.cgColor
+            rail.layer?.backgroundColor = glass ? surface.withAlphaComponent(Self.temporaryOpacity).cgColor : nil
             (webView as? ChatPageContainer)?.setSurfaceColor(surface)
             layer?.borderColor = NSColor.separatorColor.cgColor
             actionDivider.layer?.backgroundColor = railForeground.withAlphaComponent(0.20).cgColor
@@ -515,6 +543,13 @@ final class CompanionPanelContent: NSView {
     }
 
     private final class RailButton: NSButton {
+        var secondaryAction: Selector?
+
+        override func rightMouseDown(with event: NSEvent) {
+            guard let secondaryAction else { return super.rightMouseDown(with: event) }
+            if isEnabled { sendAction(secondaryAction, to: target) }
+        }
+
         var hoverColor: CGColor? {
             didSet {
                 if layer?.backgroundColor != nil { layer?.backgroundColor = hoverColor }

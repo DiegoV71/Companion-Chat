@@ -329,6 +329,7 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
             newChatTarget: self, newChatAction: #selector(newChat),
             panelActionTarget: self,
             switchModeAction: #selector(switchPanelMode), newInstanceAction: #selector(openNewInstance),
+            temporaryInstanceAction: #selector(openTemporaryInstance(_:)),
             moreMenu: makePanelMenu(), controlsPlacement: controlsPlacement,
             onWindowDrag: { [weak self] event in self?.handlePanelDrag(event) }
         )
@@ -623,7 +624,7 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
             return !isClearingSession && conversationPage(for: item)?.conversationURL != nil &&
                 NativeChatGPT.installedApplication() != nil
         case #selector(openNewInstance):
-            return canOpenNewInstance
+            return canOpenNewInstance(from: focusedExtraPanel)
         case #selector(openChatMode):
             item.state = showsCodexMode ? .off : .on
             return canChangeMode
@@ -1032,26 +1033,37 @@ final class CompanionChatApp: NSObject, NSApplicationDelegate, NSWindowDelegate,
         instance.show(nextTo: frameBeforeExpansion ?? panel.frame, focus: focus, reposition: reposition)
     }
 
-    private var canOpenNewInstance: Bool {
+    private func canOpenNewInstance(from source: ExtraChatPanel?) -> Bool {
         guard !isClearingSession else { return false }
-        if let source = focusedExtraPanel { return !source.isBusy }
+        if let source { return !source.isBusy }
         return panel.attachedSheet == nil && !chat.isChoosingAttachment
     }
 
     @objc private func openNewInstance() {
-        guard canOpenNewInstance else { return }
-        let parent = focusedExtraPanel
-        if parent == nil, !panel.isVisible || !NSApp.isActive { showPanel(focusChat: false) }
-        let parentFrame = parent?.frame ?? panel.frame
+        createInstance(temporary: false, source: focusedExtraPanel)
+    }
+
+    @objc private func openTemporaryInstance(_ sender: NSButton) {
+        // A secondary click can leave a different panel key.
+        createInstance(temporary: true, source: sender.window?.delegate as? ExtraChatPanel)
+    }
+
+    private func createInstance(temporary: Bool, source: ExtraChatPanel?) {
+        guard canOpenNewInstance(from: source) else { return }
+        if temporary, mode == .codex, !changeMode(to: .chat) { return }
+        if source == nil, !panel.isVisible || !NSApp.isActive { showPanel(focusChat: false) }
+        let parentFrame = source?.frame ?? panel.frame
         let number = (extraPanels.map(\.number).max() ?? 0) + 1
         let extra = ExtraChatPanel(
             number: number,
+            temporary: temporary,
             dataStore: regularChat.view.configuration.websiteDataStore,
             language: renderedLanguage,
             controlsPlacement: controlsPlacement,
             panelActionTarget: self,
             switchModeAction: #selector(switchPanelMode),
             newInstanceAction: #selector(openNewInstance),
+            temporaryInstanceAction: #selector(openTemporaryInstance(_:)),
             moreMenu: makePanelMenu(instanceNumber: number),
             onClose: { [weak self] in
                 guard let self else { return }

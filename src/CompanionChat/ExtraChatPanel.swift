@@ -47,6 +47,7 @@ final class ExtraChatPanel: NSObject, NSWindowDelegate {
     private weak var panelActionTarget: AnyObject?
     private let switchModeAction: Selector
     private let newInstanceAction: Selector
+    private let temporaryInstanceAction: Selector
     private var language: AppLanguage
     private var controlsPlacement: PanelControlsPlacement
     private var panelContent: CompanionPanelContent?
@@ -107,8 +108,10 @@ final class ExtraChatPanel: NSObject, NSWindowDelegate {
     }
 
     init(
-        number: Int, dataStore: WKWebsiteDataStore, language: AppLanguage, controlsPlacement: PanelControlsPlacement,
+        number: Int, temporary: Bool, dataStore: WKWebsiteDataStore,
+        language: AppLanguage, controlsPlacement: PanelControlsPlacement,
         panelActionTarget: AnyObject, switchModeAction: Selector, newInstanceAction: Selector,
+        temporaryInstanceAction: Selector,
         moreMenu: NSMenu, onClose: @escaping () -> Void, onHide: @escaping () -> Void
     ) {
         self.number = number
@@ -118,6 +121,7 @@ final class ExtraChatPanel: NSObject, NSWindowDelegate {
         self.panelActionTarget = panelActionTarget
         self.switchModeAction = switchModeAction
         self.newInstanceAction = newInstanceAction
+        self.temporaryInstanceAction = temporaryInstanceAction
         self.onClose = onClose
         self.onHide = onHide
         super.init()
@@ -140,7 +144,7 @@ final class ExtraChatPanel: NSObject, NSWindowDelegate {
         pageNoticeRow.isHidden = true
         configureContent(moreMenu: moreMenu)
         connectPage(regularPage, for: .chat)
-        regularPage.load(ChatWebView.homeURL)
+        regularPage.load(temporary ? ChatWebView.temporaryChatURL : ChatWebView.homeURL)
     }
 
     func show(nextTo primaryFrame: NSRect, focus: Bool, reposition: Bool = false) {
@@ -378,7 +382,8 @@ final class ExtraChatPanel: NSObject, NSWindowDelegate {
             expandTarget: self, expandAction: #selector(requestToggleExpanded),
             newChatTarget: self, newChatAction: #selector(requestNewChat),
             panelActionTarget: panelActionTarget, switchModeAction: switchModeAction,
-            newInstanceAction: newInstanceAction, instanceNumber: number,
+            newInstanceAction: newInstanceAction, temporaryInstanceAction: temporaryInstanceAction,
+            instanceNumber: number,
             instanceName: instanceName, onInstanceNameChange: { [weak self] name in
                 self?.instanceName = name
                 self?.updateWindowTitle()
@@ -416,6 +421,10 @@ final class ExtraChatPanel: NSObject, NSWindowDelegate {
     }
 
     private func connectPage(_ page: ChatWebView, for mode: Mode) {
+        page.onConversationURLChange = { [weak self, weak page] _ in
+            guard let self, let page, page === self.page else { return }
+            panelContent?.setTemporaryChat(page.isTemporaryChat)
+        }
         page.onSiteCodexModeChange = { [weak self] isCodex in
             self?.onSiteCodexModeChange?(isCodex)
         }
@@ -456,6 +465,7 @@ final class ExtraChatPanel: NSObject, NSWindowDelegate {
 
     private func updatePagePresentation() {
         let presentation = pagePresentations[mode]
+        panelContent?.setTemporaryChat(page.isTemporaryChat)
         panelContent?.setCodexMode(isCodexMode || siteCodexMode)
         panelContent?.setPageColors(
             backgroundColor: presentation?.colors?.backgroundColor,

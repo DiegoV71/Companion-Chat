@@ -36,6 +36,7 @@ Companion Chat reads text, including selections in read-only content, when the s
 
 - Open the panel on a selected display or on the display with your pointer. Set its size and position, and save manual changes.
 - Open additional chat panels and snap a panel to a corner, the center of the display, or a neighboring panel. A preview marks the snap position. Hold `⌥` while dragging to position the panel freely.
+- Right-click **New Instance** to open a temporary ChatGPT conversation in a new window with a glass effect and 80% content opacity.
 - A visible chat follows a streaming answer when you are already at the bottom, even while you work in another app. Scroll up to pause following and return to the bottom to resume.
 - When Companion Chat detects ChatGPT’s image viewer, it enlarges the current chat window and centers it on the screen. Closing the viewer restores the window’s previous size and position.
 - Choose where the button bar sits and adjust the window animation. Match macOS appearance or choose Light or Dark.

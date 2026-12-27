@@ -229,6 +229,7 @@
 "Дополнительный чат" = "Extra Chat";
 "Свернуть окно" = "Minimize Window";
 "New Instance" = "New Instance";
+"Правый клик открывает временный чат" = "Right-click to open a temporary chat";
 "Подтверждать закрытие дополнительных окон" = "Confirm Closing Additional Windows";
 "Закрыть дополнительное окно %d?" = "Close Additional Window %d?";
 "Черновик и состояние этого окна будут потеряны. Сохранённые диалоги останутся в истории ChatGPT." = "The draft and state of this window will be lost. Saved conversations will remain in your ChatGPT history.";

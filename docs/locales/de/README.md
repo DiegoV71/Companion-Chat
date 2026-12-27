@@ -34,6 +34,7 @@ Markiere in einer unterstützten App Text und drücke `⌥Space`. Der Text wird 
 
 - Das Chatfenster öffnet sich auf einem festgelegten Bildschirm oder auf dem Bildschirm mit dem Mauszeiger. Größe und Position lassen sich einstellen und nach manuellen Änderungen speichern.
 - Zusätzliche Chatfenster können an den Ecken, in der Bildschirmmitte oder an benachbarten Fenstern einrasten. Eine Kontur zeigt die Zielposition. Halte beim Ziehen `⌥` gedrückt, um das Fenster frei zu platzieren.
+- Ein Rechtsklick auf **Neue Instanz** öffnet einen temporären ChatGPT-Chat in einem neuen Fenster mit Glaseffekt. Der Inhalt hat eine Deckkraft von 80 %.
 - Wenn der sichtbare Chat ganz nach unten gescrollt ist, folgt er der laufenden Antwort auch bei der Arbeit in einer anderen App. Scrolle nach oben, um das Folgen zu pausieren, und zurück nach unten, um es fortzusetzen.
 - Wenn Companion Chat die Bildansicht von ChatGPT erkennt, vergrößert es das aktuelle Chatfenster und zentriert es auf dem Bildschirm. Nach dem Schließen der Bildansicht hat das Fenster wieder seine vorherige Größe und Position.
 - Die Platzierung der Schaltflächenleiste, der Effekt beim Einblenden und die Dauer beim Ausblenden sind separat einstellbar. Das Erscheinungsbild kann macOS folgen oder auf Hell oder Dunkel eingestellt werden.

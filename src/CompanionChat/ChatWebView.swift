@@ -4,6 +4,7 @@ import WebKit
 @MainActor
 final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate {
     nonisolated static let homeURL = URL(string: "https://chatgpt.com/")!
+    nonisolated static let temporaryChatURL = URL(string: "https://chatgpt.com/?temporary-chat=true")!
     nonisolated static let codexURL = URL(string: "https://chatgpt.com/codex/cloud")!
 
     enum ExternalPromptResult: String {
@@ -510,6 +511,12 @@ final class ChatWebView: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowD
 
     var conversationURL: URL? {
         view.url.flatMap(Self.conversationURL(from:))
+    }
+
+    var isTemporaryChat: Bool {
+        guard let url = view.url, Self.isChatURL(url),
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return false }
+        return Self.hasTemporaryMode(components)
     }
 
     static func resumeURL(from url: URL, forCodex: Bool) -> URL? {

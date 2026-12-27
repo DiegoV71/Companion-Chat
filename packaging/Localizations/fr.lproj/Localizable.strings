@@ -229,6 +229,7 @@
 "Дополнительный чат" = "Chat supplémentaire";
 "Свернуть окно" = "Réduire la fenêtre";
 "New Instance" = "Nouvelle instance";
+"Правый клик открывает временный чат" = "Faites un clic droit pour ouvrir un chat temporaire";
 "Подтверждать закрытие дополнительных окон" = "Confirmer la fermeture des fenêtres supplémentaires";
 "Закрыть дополнительное окно %d?" = "Fermer la fenêtre supplémentaire %d ?";
 "Черновик и состояние этого окна будут потеряны. Сохранённые диалоги останутся в истории ChatGPT." = "Le brouillon et l’état de cette fenêtre seront perdus. Les conversations enregistrées resteront dans votre historique ChatGPT.";
